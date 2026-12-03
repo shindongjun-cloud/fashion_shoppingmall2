@@ -26,6 +26,8 @@ class SkeletonTest extends IntegrationTest {
 
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.fashionshop.demo.DemoProductSeeder productSeeder;
+    @Autowired org.springframework.jdbc.core.simple.JdbcClient jdbcClient;
     @Autowired TransactionTemplate tx;
     @Autowired DbSession dbSession;
     @Autowired CryptoService crypto;
@@ -109,7 +111,8 @@ class SkeletonTest extends IntegrationTest {
 
     @Test
     void 데모_관리자는_2명만_생기고_역할은_다른_최고_관리자만_줄_수_있다() {
-        DemoDataRunner runner = new DemoDataRunner(admins, demoPassword);
+        DemoDataRunner runner = new DemoDataRunner(admins, demoPassword, productSeeder, jdbcClient,
+                new org.springframework.core.io.ClassPathResource("demo/없는-파일.json"));   // 상품 넣기는 DemoProductTest에서 따로 시험
         runner.run(null);
         runner.run(null);   // 두 번 켜도 늘지 않아요
         assertThat(admins.countStaff()).isEqualTo(2);

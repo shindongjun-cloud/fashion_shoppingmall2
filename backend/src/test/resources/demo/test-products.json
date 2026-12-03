@@ -1,0 +1,36 @@
+{
+ "source": "테스트용 (사진 주소는 가짜)",
+ "colors": [
+  {"code": "BK", "name": "블랙", "hex": "#111111", "family": "블랙"},
+  {"code": "NV", "name": "네이비", "hex": "#1F2A44", "family": "블루"}
+ ],
+ "categories": [
+  {"code": "XOUTER", "name": "Outer", "children": [
+   {"code": "OUTER-CT", "name": "코트", "size": "TOP", "notice": "CLOTHING", "season": "FW", "price": [129000, 289000],
+    "products": [
+     {"photoId": "1", "url": "https://images.example.com/1.jpg", "pageUrl": "https://example.com/1", "photographer": "a", "alt": "black coat", "color": "BK"},
+     {"photoId": "2", "url": "https://images.example.com/2.jpg", "pageUrl": "https://example.com/2", "photographer": "b", "alt": "navy coat", "color": "NV"}
+    ]}
+  ]},
+  {"code": "XACC", "name": "Acc", "children": [
+   {"code": "ACC-SK", "name": "양말", "size": "FREE", "notice": "CLOTHING", "season": null, "price": [5900, 12900],
+    "products": [
+     {"photoId": "3", "url": "https://images.example.com/3.jpg", "pageUrl": "https://example.com/3", "photographer": "c", "alt": "socks", "color": "BK"}
+    ]},
+   {"code": "ACC-BG", "name": "가방", "size": "FREE", "notice": "BAG", "season": null, "price": [49000, 199000],
+    "products": [
+     {"photoId": "4", "url": "https://images.example.com/4.jpg", "pageUrl": "https://example.com/4", "photographer": "d", "alt": "bag", "color": "NV"}
+    ]}
+  ]},
+  {"code": "XSHOES", "name": "Shoes", "children": [
+   {"code": "SHOES-SN", "name": "운동화", "size": "SHOES", "notice": "SHOES", "season": null, "price": [69000, 189000],
+    "products": [
+     {"photoId": "5", "url": "https://images.example.com/5.jpg", "pageUrl": "https://example.com/5", "photographer": "e", "alt": "sneakers", "color": "BK"}
+    ]},
+   {"code": "BOTTOM-SH", "name": "반바지", "size": "BOTTOM", "notice": "CLOTHING", "season": "SS", "price": [25000, 59000],
+    "products": [
+     {"photoId": "6", "url": "https://images.example.com/6.jpg", "pageUrl": "https://example.com/6", "photographer": "f", "alt": "shorts", "color": "NV"}
+    ]}
+  ]}
+ ]
+}

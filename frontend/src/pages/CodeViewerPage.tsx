@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { fetchCodes, fetchGroups, type Code, type CodeGroup } from './api/commonCode'
+import { fetchCodes, fetchGroups, type Code, type CodeGroup } from '../api/commonCode'
 
 // 연결 확인 화면: 리액트 → 스프링 → MySQL 이 이어지는지 보여 줘요.
 // 그룹을 고르면 그 그룹의 공통 코드를 표로 보여 줘요.
-export default function App() {
+export default function CodeViewerPage() {
   const [groups, setGroups] = useState<CodeGroup[]>([])
   const [selected, setSelected] = useState('ORDER_STATUS')
   const [codes, setCodes] = useState<Code[]>([])

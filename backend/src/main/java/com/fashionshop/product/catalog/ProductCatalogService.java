@@ -1,0 +1,280 @@
+package com.fashionshop.product.catalog;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 고객용 상품 조회. 판매 가능 판정(P-32)은 이 클래스의 SELLABLE_SKU 하나만 써요 (장바구니·주문·에이전트도 나중에 이걸 써요).
+ * - 판매 가능 SKU = 상품 판매 중 + 판매 시작 지남 + 컬러 판매 중 + SKU 판매 중
+ * - 가용 재고 = 판매 가능 창고·정상 등급 (실재고 − 예약) 합 − 안전 재고 (0 미만이면 0). 품절은 상태가 아니라 이 값이 0인 것
+ * - 현재 가격 = 시작이 지난 확정 가격 중 가장 최근 것
+ */
+@Service
+@Transactional(readOnly = true)
+public class ProductCatalogService {
+
+    public static final int PAGE_SIZE = 24;
+
+    /** 판매 가능 SKU + 가용 재고 (WITH 절로 다른 쿼리에 붙여 써요) */
+    static final String SELLABLE_SKU = """
+            safety AS (
+              SELECT COALESCE(MAX(CAST(setting_value AS SIGNED)), 0) AS n
+                FROM common_code WHERE code_id = 'INVENTORY_SETTING.SAFETY_STOCK'
+            ),
+            sellable_sku AS (
+              SELECT k.sku_id, k.sku_code, k.product_id, k.product_color_id, k.size_id,
+                     GREATEST(0, COALESCE((SELECT SUM(b.on_hand_quantity - b.reserved_quantity)
+                                             FROM stock_balance b
+                                             JOIN stock_location l ON l.stock_location_id = b.stock_location_id
+                                                                  AND l.is_sellable = 1 AND l.status = 'USE_STATUS.ACTIVE'
+                                            WHERE b.sku_id = k.sku_id AND b.grade_type = 'STOCK_GRADE.NORMAL'), 0)
+                                 - (SELECT n FROM safety)) AS available
+                FROM sku k
+                JOIN product p        ON p.product_id = k.product_id
+                JOIN product_color pc ON pc.product_color_id = k.product_color_id
+               WHERE p.status = 'PRODUCT_STATUS.ON_SALE' AND p.sale_start_at <= NOW(3)
+                 AND pc.status = 'SALE_STATUS.ON_SALE' AND k.status = 'SALE_STATUS.ON_SALE'
+            )""";
+
+    static final String CURRENT_PRICE = """
+            (SELECT pp.list_price FROM product_price pp
+              WHERE pp.product_id = p.product_id AND pp.status = 'PRICE_STATUS.CONFIRMED' AND pp.start_at <= NOW(3)
+              ORDER BY pp.start_at DESC LIMIT 1)""";
+
+    // ---------------------------------------------------------------- 응답 모양
+
+    public record ColorChip(String code, String name, String hex) {}
+
+    public record ProductCard(String productCode, String productName, String categoryCode, String categoryName,
+                              long price, String imageUrl, String imageAlt, List<ColorChip> colors,
+                              boolean soldOut, LocalDateTime saleStartAt) {}
+
+    public record Page<T>(List<T> items, int page, int pageSize, long total, int totalPages) {}
+
+    public record CategoryNode(String code, String name, List<CategoryNode> children) {}
+
+    public record Image(String url, String alt, PhotoCredits.Credit credit) {}
+
+    public record SizeOption(String sizeCode, String sizeName, String skuCode, boolean soldOut) {}
+
+    public record ColorOption(String code, String name, String hex, List<Image> images, List<SizeOption> sizes) {}
+
+    public record Measurements(List<String> sizes, List<MeasurementRow> rows) {}
+
+    public record MeasurementRow(String item, List<BigDecimal> values) {}
+
+    public record Notice(String name, String value) {}
+
+    public record ProductDetail(String productCode, String productName, String categoryCode, String categoryName,
+                                String parentCategoryCode, String parentCategoryName, long price, String description,
+                                Integer seasonYear, String seasonName, int maxOrderQuantity, boolean returnable,
+                                String returnLimitReason, List<ColorOption> colors, Measurements measurements,
+                                List<Notice> notices, boolean soldOut) {}
+
+    /** 다른 기능(장바구니·주문)이 쓰는 판매 가능 SKU 정보 */
+    public record SellableSku(long skuId, String skuCode, long productId, long price, int available) {}
+
+    private final JdbcClient jdbc;
+    private final PhotoCredits credits;
+
+    public ProductCatalogService(JdbcClient jdbc, PhotoCredits credits) {
+        this.jdbc = jdbc;
+        this.credits = credits;
+    }
+
+    // ---------------------------------------------------------------- P-32 판매 가능 판정
+
+    /** 판매 가능하면 SKU 정보, 아니면 비어 있음 (가용 재고가 0이어도 "판매 가능 + 품절"로 돌려줘요) */
+    public Optional<SellableSku> findSellableSku(long skuId) {
+        return jdbc.sql("WITH " + SELLABLE_SKU + """
+                SELECT s.sku_id, s.sku_code, s.product_id, %s AS price, s.available
+                  FROM sellable_sku s JOIN product p ON p.product_id = s.product_id
+                 WHERE s.sku_id = ?""".formatted(CURRENT_PRICE))
+                .param(skuId)
+                .query((rs, i) -> new SellableSku(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getLong(4), rs.getInt(5)))
+                .optional()
+                .filter(s -> s.price() > 0);
+    }
+
+    // ---------------------------------------------------------------- 카테고리
+
+    public List<CategoryNode> categories() {
+        record Row(String code, String name, String parentCode) {}
+        List<Row> rows = jdbc.sql("""
+                SELECT c.category_code, c.category_name, pc.category_code
+                  FROM category c LEFT JOIN category pc ON pc.category_id = c.parent_category_id
+                 WHERE c.status = 'CATEGORY_STATUS.ACTIVE'
+                 ORDER BY c.parent_category_id IS NOT NULL, c.display_order, c.category_id""")
+                .query((rs, i) -> new Row(rs.getString(1), rs.getString(2), rs.getString(3))).list();
+        Map<String, List<CategoryNode>> children = new LinkedHashMap<>();
+        for (Row r : rows) {
+            if (r.parentCode() != null) {
+                children.computeIfAbsent(r.parentCode(), k -> new ArrayList<>()).add(new CategoryNode(r.code(), r.name(), List.of()));
+            }
+        }
+        return rows.stream().filter(r -> r.parentCode() == null)
+                .map(r -> new CategoryNode(r.code(), r.name(), children.getOrDefault(r.code(), List.of())))
+                .toList();
+    }
+
+    // ---------------------------------------------------------------- 목록
+
+    /**
+     * @param categoryCode 대분류·소분류 코드 (null이면 전체). 대분류면 그 아래 소분류 상품을 모두 보여 줘요
+     * @param sort new(신상품순) | priceAsc | priceDesc
+     * @param page 1부터
+     */
+    public Page<ProductCard> list(String categoryCode, String sort, int page) {
+        String orderBy = switch (sort == null ? "new" : sort) {
+            case "priceAsc" -> "price ASC, p.product_id DESC";
+            case "priceDesc" -> "price DESC, p.product_id DESC";
+            default -> "p.sale_start_at DESC, p.product_id DESC";
+        };
+        int safePage = Math.max(1, page);
+        String from = """
+                  FROM product p
+                  JOIN category c ON c.category_id = p.category_id
+                  LEFT JOIN category pc ON pc.category_id = c.parent_category_id
+                 WHERE p.product_id IN (SELECT product_id FROM sellable_sku)
+                   AND (? IS NULL OR c.category_code = ? OR pc.category_code = ?)""";
+
+        long total = jdbc.sql("WITH " + SELLABLE_SKU + " SELECT COUNT(*) " + from)
+                .params(categoryCode, categoryCode, categoryCode).query(Long.class).single();
+
+        List<ProductCard> items = jdbc.sql("WITH " + SELLABLE_SKU + """
+                , card AS (
+                  SELECT p.product_id, p.product_code, p.product_name, c.category_code, c.category_name, p.sale_start_at,
+                         %s AS price
+                  %s
+                )
+                SELECT p.product_code, p.product_name, p.category_code, p.category_name, p.price, p.sale_start_at,
+                       (SELECT m.media_url FROM product_media m JOIN product_color pc2 ON pc2.product_color_id = m.product_color_id
+                         WHERE m.product_id = p.product_id AND pc2.status = 'SALE_STATUS.ON_SALE' AND m.display_order = 1
+                         ORDER BY pc2.display_order LIMIT 1) AS image_url,
+                       (SELECT m.alt_text FROM product_media m JOIN product_color pc2 ON pc2.product_color_id = m.product_color_id
+                         WHERE m.product_id = p.product_id AND pc2.status = 'SALE_STATUS.ON_SALE' AND m.display_order = 1
+                         ORDER BY pc2.display_order LIMIT 1) AS image_alt,
+                       (SELECT GROUP_CONCAT(CONCAT(co.color_code, '|', co.color_name, '|', co.color_hex) ORDER BY pc3.display_order SEPARATOR ',')
+                          FROM product_color pc3 JOIN color co ON co.color_id = pc3.color_id
+                         WHERE pc3.product_id = p.product_id AND pc3.status = 'SALE_STATUS.ON_SALE') AS colors,
+                       NOT EXISTS (SELECT 1 FROM sellable_sku s WHERE s.product_id = p.product_id AND s.available > 0) AS sold_out
+                  FROM card p
+                 WHERE p.price IS NOT NULL
+                 ORDER BY %s
+                 LIMIT ? OFFSET ?""".formatted(CURRENT_PRICE, from, orderBy))
+                .params(categoryCode, categoryCode, categoryCode, PAGE_SIZE, (safePage - 1) * PAGE_SIZE)
+                .query((rs, i) -> new ProductCard(rs.getString("product_code"), rs.getString("product_name"),
+                        rs.getString("category_code"), rs.getString("category_name"), rs.getLong("price"),
+                        rs.getString("image_url"), rs.getString("image_alt"), parseColors(rs.getString("colors")),
+                        rs.getBoolean("sold_out"), rs.getObject("sale_start_at", LocalDateTime.class)))
+                .list();
+        int totalPages = (int) Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE);
+        return new Page<>(items, safePage, PAGE_SIZE, total, totalPages);
+    }
+
+    private static List<ColorChip> parseColors(String csv) {
+        if (csv == null || csv.isBlank()) return List.of();
+        List<ColorChip> chips = new ArrayList<>();
+        for (String part : csv.split(",")) {
+            String[] f = part.split("\\|", 3);
+            if (f.length == 3) chips.add(new ColorChip(f[0], f[1], f[2]));
+        }
+        return chips;
+    }
+
+    // ---------------------------------------------------------------- 상세
+
+    public Optional<ProductDetail> detail(String productCode) {
+        record Head(long id, String code, String name, String catCode, String catName, String parentCode, String parentName,
+                    Long price, String description, Integer seasonYear, String seasonName, int maxQty,
+                    boolean returnable, String returnReason) {}
+        Optional<Head> head = jdbc.sql("WITH " + SELLABLE_SKU + """
+                SELECT p.product_id, p.product_code, p.product_name, c.category_code, c.category_name,
+                       pc.category_code, pc.category_name, %s AS price, p.product_description,
+                       p.season_year, st.customer_code_name, st.admin_code_name, p.max_order_quantity, p.is_returnable, p.return_limit_reason
+                  FROM product p
+                  JOIN category c ON c.category_id = p.category_id
+                  LEFT JOIN category pc ON pc.category_id = c.parent_category_id
+                  LEFT JOIN common_code st ON st.code_id = p.season_term
+                 WHERE p.product_code = ? AND p.product_id IN (SELECT product_id FROM sellable_sku)""".formatted(CURRENT_PRICE))
+                .param(productCode)
+                .query((rs, i) -> new Head(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
+                        rs.getString(6), rs.getString(7), (Long) rs.getObject(8, Long.class), rs.getString(9),
+                        (Integer) rs.getObject(10, Integer.class), rs.getString(11) != null ? rs.getString(11) : rs.getString(12),
+                        rs.getInt(13), rs.getBoolean(14), rs.getString(15)))
+                .optional()
+                .filter(h -> h.price() != null);
+        if (head.isEmpty()) return Optional.empty();
+        Head h = head.get();
+
+        // 컬러 → 사진·사이즈
+        record ColorRow(long pcId, String code, String name, String hex) {}
+        List<ColorRow> colorRows = jdbc.sql("""
+                SELECT pc.product_color_id, co.color_code, co.color_name, co.color_hex
+                  FROM product_color pc JOIN color co ON co.color_id = pc.color_id
+                 WHERE pc.product_id = ? AND pc.status = 'SALE_STATUS.ON_SALE'
+                 ORDER BY pc.display_order""")
+                .param(h.id()).query((rs, i) -> new ColorRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4))).list();
+        List<Image> commonImages = jdbc.sql("""
+                SELECT media_url, alt_text FROM product_media WHERE product_id = ? AND product_color_id IS NULL ORDER BY display_order""")
+                .param(h.id()).query((rs, i) -> new Image(rs.getString(1), rs.getString(2), credits.find(rs.getString(1)))).list();
+
+        boolean anyAvailable = false;
+        List<ColorOption> colors = new ArrayList<>();
+        for (ColorRow c : colorRows) {
+            List<Image> images = new ArrayList<>(jdbc.sql("""
+                    SELECT media_url, alt_text FROM product_media WHERE product_id = ? AND product_color_id = ? ORDER BY display_order""")
+                    .params(h.id(), c.pcId()).query((rs, i) -> new Image(rs.getString(1), rs.getString(2), credits.find(rs.getString(1)))).list());
+            images.addAll(commonImages);
+            List<SizeOption> sizes = jdbc.sql("WITH " + SELLABLE_SKU + """
+                    SELECT sz.size_code, sz.size_name, s.sku_code, s.available
+                      FROM sellable_sku s JOIN size sz ON sz.size_id = s.size_id
+                     WHERE s.product_color_id = ?
+                     ORDER BY sz.display_order""")
+                    .param(c.pcId())
+                    .query((rs, i) -> new SizeOption(rs.getString(1), rs.getString(2), rs.getString(3), rs.getInt(4) <= 0))
+                    .list();
+            if (sizes.stream().anyMatch(s -> !s.soldOut())) anyAvailable = true;
+            colors.add(new ColorOption(c.code(), c.name(), c.hex(), images, sizes));
+        }
+
+        // 실측표: 행 = 항목, 열 = 사이즈
+        List<String> sizeNames = jdbc.sql("""
+                SELECT sz.size_name FROM size sz JOIN product p ON p.size_group_id = sz.size_group_id
+                 WHERE p.product_id = ? AND sz.status = 'USE_STATUS.ACTIVE' ORDER BY sz.display_order""")
+                .param(h.id()).query(String.class).list();
+        record MRow(String item, String size, BigDecimal value) {}
+        List<MRow> mrows = jdbc.sql("""
+                SELECT cc.admin_code_name, sz.size_name, m.measured_value
+                  FROM product_measurement m
+                  JOIN common_code cc ON cc.code_id = m.measurement_item_code
+                  JOIN size sz ON sz.size_id = m.size_id
+                 WHERE m.product_id = ?
+                 ORDER BY cc.display_order, sz.display_order""")
+                .param(h.id()).query((rs, i) -> new MRow(rs.getString(1), rs.getString(2), rs.getBigDecimal(3))).list();
+        Map<String, Map<String, BigDecimal>> byItem = new LinkedHashMap<>();
+        for (MRow r : mrows) byItem.computeIfAbsent(r.item(), k -> new LinkedHashMap<>()).put(r.size(), r.value());
+        List<MeasurementRow> measurementRows = byItem.entrySet().stream()
+                .map(e -> new MeasurementRow(e.getKey(), sizeNames.stream().map(s -> e.getValue().get(s)).toList()))
+                .toList();
+
+        List<Notice> notices = jdbc.sql("""
+                SELECT i.notice_item_name, n.notice_value
+                  FROM product_info_notice n JOIN product_info_notice_item i ON i.notice_item_id = n.notice_item_id
+                 WHERE n.product_id = ? ORDER BY i.law_item_no""")
+                .param(h.id()).query((rs, i) -> new Notice(rs.getString(1), rs.getString(2))).list();
+
+        return Optional.of(new ProductDetail(h.code(), h.name(), h.catCode(), h.catName(), h.parentCode(), h.parentName(),
+                h.price(), h.description(), h.seasonYear(), h.seasonName(), h.maxQty(), h.returnable(), h.returnReason(),
+                colors, new Measurements(sizeNames, measurementRows), notices, !anyAvailable));
+    }
+}

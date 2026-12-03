@@ -19,7 +19,8 @@ public class SecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers(HttpMethod.GET, "/api/common-codes", "/api/common-code-groups").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/common-codes", "/api/common-code-groups",
+                        "/api/categories", "/api/products", "/api/products/*").permitAll()
                 .requestMatchers("/error").permitAll()   // 404 같은 오류 응답이 403으로 바뀌지 않게
                 .anyRequest().denyAll())
             .httpBasic(b -> b.disable())

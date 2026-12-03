@@ -48,3 +48,6 @@ next-env.d.ts
 /dev.db-journal
 /backups/
 /conversation-*.txt
+
+# 데모 사진 고르기 작업 폴더 (후보 목록·진행 기록, 커밋하지 않음)
+/photo-work/
