@@ -1,6 +1,5 @@
 package com.fashionshop.admin;
 
-import java.security.SecureRandom;
 import java.time.LocalDateTime;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -10,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.fashionshop.common.crypto.CryptoService;
 import com.fashionshop.common.db.DbSession;
+import com.fashionshop.common.error.BusinessRuleException;
 
 /**
  * 관리자 계정 쓰기 함수. 관리자 테이블은 이 클래스를 거쳐서만 바꿔요 (데모 데이터도 마찬가지).
@@ -25,7 +25,6 @@ public class AdminAccountService {
     private final DbSession dbSession;
     private final PasswordEncoder passwordEncoder;
     private final CryptoService crypto;
-    private final SecureRandom random = new SecureRandom();
 
     public AdminAccountService(JdbcClient jdbc, DbSession dbSession, PasswordEncoder passwordEncoder, CryptoService crypto) {
         this.jdbc = jdbc;
@@ -82,29 +81,91 @@ public class AdminAccountService {
         return jdbc.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
     }
 
-    /** OTP 비밀값: 20바이트 난수 → Base32 (OTP 앱이 읽는 형식) */
-    private String newOtpSecret() {
-        byte[] bytes = new byte[20];
-        random.nextBytes(bytes);
-        return Base32.encode(bytes);
+    /**
+     * 비밀번호·OTP 초기화 (AD-14, AD-18, AD-74): 최고 관리자가 다른 직원에게 임시 비밀번호를 다시 발급해요.
+     * → 상태 "등록", OTP 비움, 임시 비밀번호 24시간, 그 직원의 세션은 모두 강제 종료.
+     * 다음 로그인 때 비밀번호 변경 → OTP 등록 → 보안 서약을 해야 다시 "사용"이 돼요 (AD-73).
+     */
+    @Transactional
+    public void reissueTempPassword(long superAdminId, long targetAdminId, String tempPassword, String reason) {
+        if (superAdminId == targetAdminId) throw new BusinessRuleException("[AD-18] 본인의 비밀번호·OTP는 다른 최고 관리자가 초기화해 줘요");
+        Boolean isSuper = jdbc.sql("""
+                SELECT r.is_super_admin = 1 FROM admin a JOIN admin_role r ON r.role_id = a.role_id
+                 WHERE a.admin_id = ? AND a.status = 'ADMIN_STATUS.ACTIVE' AND r.status = 'USE_STATUS.ACTIVE'""")
+                .param(superAdminId).query(Boolean.class).optional().orElse(false);
+        if (!isSuper) throw new BusinessRuleException("[AD-14] 비밀번호 초기화는 최고 관리자만 할 수 있어요");
+        if (tempPassword == null || tempPassword.length() < MIN_PASSWORD_LENGTH) {
+            throw new BusinessRuleException("임시 비밀번호는 " + MIN_PASSWORD_LENGTH + "자 이상이어야 해요");
+        }
+        dbSession.set(DbSession.ADMIN_ID, superAdminId);
+        dbSession.set(DbSession.AUDIT_REASON, reason);
+        String by = "ADMIN:" + superAdminId;
+        int n = jdbc.sql("""
+                UPDATE admin SET status = 'ADMIN_STATUS.REGISTERED', password_hash = ?, password_changed_at = NOW(3),
+                       is_password_reset_required = 1, temp_password_expires_at = NOW(3) + INTERVAL 24 HOUR,
+                       otp_secret_encrypted = NULL, otp_registered_at = NULL, fail_count = 0, locked_at = NULL, updated_by = ?
+                 WHERE admin_id = ? AND admin_type = 'ADMIN_TYPE.STAFF' AND status IN ('ADMIN_STATUS.ACTIVE', 'ADMIN_STATUS.LOCKED', 'ADMIN_STATUS.REGISTERED')""")
+                .params(passwordEncoder.encode(tempPassword), by, targetAdminId).update();
+        if (n == 0) throw new BusinessRuleException("초기화할 수 있는 직원 계정이 아니에요 (정지·퇴사 계정은 먼저 상태를 바꿔요)");
+        jdbc.sql("""
+                UPDATE admin_session SET status = 'ADMIN_SESSION_STATUS.FORCE_ENDED', ended_at = NOW(3), updated_by = ?
+                 WHERE admin_id = ? AND status = 'ADMIN_SESSION_STATUS.ACTIVE'""").params(by, targetAdminId).update();
     }
 
-    static final class Base32 {
-        private static final char[] ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".toCharArray();
+    /** 첫 로그인 설정 화면: 아직 OTP가 없으면 새 비밀값을 만들어 저장하고 돌려줘요 (등록 상태에서만, 확정 전) */
+    @Transactional
+    public String pendingOtpSecret(long adminId) {
+        var row = jdbc.sql("SELECT status, otp_secret_encrypted FROM admin WHERE admin_id = ? FOR UPDATE")
+                .param(adminId).query().singleRow();
+        if (!"ADMIN_STATUS.REGISTERED".equals(row.get("status"))) throw new BusinessRuleException("이미 설정을 마친 계정이에요");
+        if (row.get("otp_secret_encrypted") != null) return crypto.decrypt((byte[]) row.get("otp_secret_encrypted"));
+        String secret = newOtpSecret();
+        dbSession.set(DbSession.ADMIN_ID, adminId);
+        jdbc.sql("UPDATE admin SET otp_secret_encrypted = ?, updated_by = ? WHERE admin_id = ?")
+                .params(crypto.encrypt(secret), "ADMIN:" + adminId, adminId).update();
+        return secret;
+    }
 
-        static String encode(byte[] data) {
-            StringBuilder sb = new StringBuilder();
-            int buffer = 0, bits = 0;
-            for (byte b : data) {
-                buffer = (buffer << 8) | (b & 0xff);
-                bits += 8;
-                while (bits >= 5) {
-                    sb.append(ALPHABET[(buffer >> (bits - 5)) & 31]);
-                    bits -= 5;
-                }
-            }
-            if (bits > 0) sb.append(ALPHABET[(buffer << (5 - bits)) & 31]);
-            return sb.toString();
+    /**
+     * 첫 로그인 설정 완료 (AD-73): 새 비밀번호(≠ 임시, AD-23) + OTP 코드 확인 + 보안 서약 → "사용"
+     */
+    @Transactional
+    public void completeFirstLogin(long adminId, long adminSessionId, String newPassword, String otpCode, boolean agreePledge) {
+        var row = jdbc.sql("SELECT status, password_hash, otp_secret_encrypted, temp_password_expires_at > NOW(3) AS alive FROM admin WHERE admin_id = ? FOR UPDATE")
+                .param(adminId).query().singleRow();
+        if (!"ADMIN_STATUS.REGISTERED".equals(row.get("status"))) throw new BusinessRuleException("이미 설정을 마친 계정이에요");
+        java.util.List<String> problems = new java.util.ArrayList<>();
+        if (newPassword == null || newPassword.length() < MIN_PASSWORD_LENGTH) {
+            problems.add("새 비밀번호는 " + MIN_PASSWORD_LENGTH + "자 이상이어야 해요");
+        } else if (!newPassword.matches(".*[A-Za-z].*") || !newPassword.matches(".*[0-9].*")) {
+            problems.add("새 비밀번호에 영문과 숫자를 함께 넣어 주세요");
+        } else if (passwordEncoder.matches(newPassword, (String) row.get("password_hash"))) {
+            problems.add("[AD-23] 새 비밀번호는 임시 비밀번호와 달라야 해요");
         }
+        Object secret = row.get("otp_secret_encrypted");
+        if (secret == null || !Totp.verify(crypto.decrypt((byte[]) secret), otpCode, java.time.Instant.now())) {
+            problems.add("OTP 코드가 맞지 않아요. 앱에 보이는 6자리를 다시 입력해 주세요");
+        }
+        if (!agreePledge) problems.add("보안 서약에 동의해 주세요");
+        if (!problems.isEmpty()) throw new BusinessRuleException(problems);
+
+        long pledgeTermsId = jdbc.sql("""
+                SELECT terms_id FROM terms
+                 WHERE terms_type = 'TERMS_TYPE.ADMIN_PLEDGE' AND status = 'TERMS_STATUS.FINAL' AND start_at <= NOW(3)
+                 ORDER BY start_at DESC LIMIT 1""").query(Long.class).single();
+        dbSession.set(DbSession.ADMIN_ID, adminId);
+        dbSession.set(DbSession.ADMIN_SESSION_ID, adminSessionId);
+        String by = "ADMIN:" + adminId;
+        jdbc.sql("""
+                UPDATE admin SET password_hash = ?, password_changed_at = NOW(3), is_password_reset_required = 0,
+                       temp_password_expires_at = NULL, otp_registered_at = NOW(3), security_pledge_terms_id = ?,
+                       security_pledge_agreed_at = NOW(3), status = 'ADMIN_STATUS.ACTIVE', last_login_at = NOW(3), updated_by = ?
+                 WHERE admin_id = ?""").params(passwordEncoder.encode(newPassword), pledgeTermsId, by, adminId).update();
+        jdbc.sql("UPDATE admin_session SET mfa_verified_at = NOW(3), last_activity_at = NOW(3), updated_by = ? WHERE admin_session_id = ?")
+                .params(by, adminSessionId).update();
+    }
+
+    private String newOtpSecret() {
+        return Totp.newSecret();
     }
 }

@@ -47,7 +47,9 @@ public class DemoProductSeeder {
     public record ColorDef(String code, String name, String hex, String family) {}
     public record TopCategory(String code, String name, List<LeafCategory> children) {}
     public record LeafCategory(String code, String name, String size, String notice, String season,
-                               List<Long> price, List<Photo> products) {}
+                               List<Long> price, List<DemoProduct> products) {}
+    /** 상품 하나 = 컬러마다 사진 1장 (첫 번째가 대표 컬러) */
+    public record DemoProduct(List<Photo> colors) {}
     public record Photo(String photoId, String url, String pageUrl, String photographer, String photographerUrl, String alt, String color) {}
 
     private final ProductAdminService products;
@@ -105,13 +107,13 @@ public class DemoProductSeeder {
         for (TopCategory top : catalog.categories()) {
             for (LeafCategory leaf : top.children()) {
                 Set<String> usedNames = new HashSet<>();
-                for (Photo photo : leaf.products()) {
+                for (DemoProduct product : leaf.products()) {
                     int seq = seqByLeaf.merge(leaf.code(), 1, Integer::sum);
                     LocalDate day = saleDay(leaf.season(), random);
                     LocalDateTime saleStart = day.atTime(10, random.nextInt(6) * 10);
                     String name = DemoNames.uniqueName(leaf.code(), random, usedNames);
                     long price = DemoNames.price(leaf.price().get(0), leaf.price().get(1), random);
-                    plans.add(new Plan(leaf, photo, seq, saleStart, name, price, random.nextLong()));
+                    plans.add(new Plan(leaf, product, seq, saleStart, name, price, random.nextLong()));
                 }
             }
         }
@@ -146,7 +148,7 @@ public class DemoProductSeeder {
         return ranges.get(0)[0];
     }
 
-    private record Plan(LeafCategory leaf, Photo photo, int seq, LocalDateTime saleStart, String name, long price, long seed) {}
+    private record Plan(LeafCategory leaf, DemoProduct product, int seq, LocalDateTime saleStart, String name, long price, long seed) {}
 
     private record Masters(Map<String, Long> leafIds, Map<String, Long> colorIds, Map<String, String> colorNames,
                            Map<String, Long> sizeGroups, long warehouseId) {}
@@ -187,9 +189,12 @@ public class DemoProductSeeder {
         String term = leaf.season();
         String code = "26" + (term == null ? "AL" : term) + "-" + leaf.code().replace("-", "")
                 + String.format("%03d", p.seq());
-        Long colorId = m.colorIds().get(p.photo().color());
-        if (colorId == null) throw new IllegalStateException("모르는 컬러 코드: " + p.photo().color());
-        String colorName = m.colorNames().get(p.photo().color());
+        List<Photo> photos = p.product().colors();
+        for (Photo photo : photos) {
+            if (m.colorIds().get(photo.color()) == null) throw new IllegalStateException("모르는 컬러 코드: " + photo.color());
+        }
+        // 설명·고시 문구에는 모든 컬러 이름 (예: "블랙, 네이비, 그레이")
+        String colorName = String.join(", ", photos.stream().map(ph -> m.colorNames().get(ph.color())).toList());
         long groupId = m.sizeGroups().get(leaf.size());
         boolean socks = leaf.code().equals("ACC-SK");
 
@@ -199,9 +204,13 @@ public class DemoProductSeeder {
                 term == null ? null : 2026, term == null ? null : "SEASON_TERM." + term, groupId,
                 "NOTICE_CATEGORY." + leaf.notice(), DemoNames.description(leaf.code(), p.name(), colorName, r),
                 socks ? 10 : 5, socks ? "위생 상품이라 포장을 뜯거나 신은 뒤에는 교환·반품이 어려워요" : null));
-        long pc = products.addColor(writer, productId, colorId);
-        List<Long> skus = products.addSkusForAllSizes(writer, productId, pc);
-        products.addMedia(writer, productId, pc, p.photo().url(), colorName + " " + p.name());
+        // 컬러마다: 컬러 → 사이즈별 SKU → 사진 (첫 컬러가 대표)
+        List<Long> skus = new ArrayList<>();
+        for (Photo photo : photos) {
+            long pc = products.addColor(writer, productId, m.colorIds().get(photo.color()));
+            skus.addAll(products.addSkusForAllSizes(writer, productId, pc));
+            products.addMedia(writer, productId, pc, photo.url(), m.colorNames().get(photo.color()) + " " + p.name());
+        }
         List<Long> sizeIds = jdbc.sql("SELECT size_id FROM size WHERE size_group_id = ? ORDER BY display_order")
                 .param(groupId).query(Long.class).list();
         for (var e : DemoNames.measurements(leaf.code(), leaf.size(), sizeIds.size(), r).entrySet()) {

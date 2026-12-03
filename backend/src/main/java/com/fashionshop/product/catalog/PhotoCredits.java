@@ -32,9 +32,12 @@ public class PhotoCredits {
             JsonNode root = json.readTree(in);
             for (JsonNode top : root.path("categories")) {
                 for (JsonNode leaf : top.path("children")) {
-                    for (JsonNode p : leaf.path("products")) {
-                        byUrl.put(p.path("url").asString(), new Credit(p.path("photographer").asString(),
-                                p.path("photographerUrl").asString(null), p.path("pageUrl").asString(null), "Unsplash"));
+                    // 상품 하나 = 컬러마다 사진 1장 (products[].colors[])
+                    for (JsonNode product : leaf.path("products")) {
+                        for (JsonNode p : product.path("colors")) {
+                            byUrl.put(p.path("url").asString(), new Credit(p.path("photographer").asString(),
+                                    p.path("photographerUrl").asString(null), p.path("pageUrl").asString(null), "Unsplash"));
+                        }
                     }
                 }
             }

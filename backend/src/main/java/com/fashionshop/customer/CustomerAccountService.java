@@ -85,6 +85,31 @@ public class CustomerAccountService {
 
     // ------------------------------------------------------------------ 가입
 
+    /** 가입 화면에 보여 줄 약관 (지금 시행 중인 확정 버전): 필수 3개 + 마케팅 */
+    public record TermsView(long termsId, String type, String version, String title, String content, boolean required) {
+    }
+
+    @Transactional(readOnly = true)
+    public List<TermsView> signupTerms() {
+        return java.util.stream.Stream.concat(SIGNUP_REQUIRED_TERMS.stream(), java.util.stream.Stream.of("TERMS_TYPE.MARKETING"))
+                .map(type -> jdbc.sql("""
+                        SELECT terms_id, terms_type, terms_version, terms_title, terms_content, is_required FROM terms
+                         WHERE terms_type = ? AND status = 'TERMS_STATUS.FINAL' AND start_at <= NOW(3)
+                         ORDER BY start_at DESC LIMIT 1""").param(type)
+                        .query((rs, i) -> new TermsView(rs.getLong(1), rs.getString(2).substring("TERMS_TYPE.".length()), rs.getString(3),
+                                rs.getString(4), rs.getString(5), rs.getBoolean(6)))
+                        .single())
+                .toList();
+    }
+
+    /** 같은 이메일로 1분 안에 코드를 이미 보냈나 (코드 요청 남발 막기) */
+    @Transactional(readOnly = true)
+    public boolean signupCodeSentRecently(String email) {
+        return exists("""
+                SELECT COUNT(*) FROM email_verification WHERE email_hash = ? AND verification_purpose_type = 'VERIFICATION_PURPOSE_TYPE.SIGNUP'
+                   AND created_at > NOW(3) - INTERVAL 1 MINUTE""", emailHash(email));
+    }
+
     /** 가입 인증 코드 요청: 같은 이메일의 대기 중 인증은 무효로 하고 새로 만들어요 (대기는 이메일당 1개, C-94) */
     @Transactional
     public VerificationCode requestSignupCode(String email) {
@@ -486,6 +511,11 @@ public class CustomerAccountService {
 
     public String emailHash(String email) {
         return crypto.hash("email:" + normalizeEmail(email));
+    }
+
+    /** 휴대폰 번호 검색값 (숫자만 넣어 만들어요. 관리자 고객 찾기용) */
+    public String phoneHash(String phone) {
+        return crypto.hash(phone == null ? "" : phone.replaceAll("\\D", ""));
     }
 
     private String codeHash(String emailHash, String code) {

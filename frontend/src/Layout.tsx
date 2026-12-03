@@ -1,9 +1,40 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { fetchCategories, type CategoryNode } from './api/product'
+import AuthProvider from './auth/AuthProvider'
+import { useAuth } from './auth/AuthContext'
 
-// 모든 화면 공통: 위쪽 메뉴(대분류 → 소분류) + 아래쪽 안내
+// 모든 화면 공통: 위쪽 메뉴(대분류 → 소분류) + 로그인 메뉴 + 아래쪽 안내
 export default function Layout() {
+  return (
+    <AuthProvider>
+      <Shell />
+    </AuthProvider>
+  )
+}
+
+// 로그인 전: 로그인 · 회원가입 / 로그인 후: 홍*동님 · 로그아웃
+function UserMenu() {
+  const { me, signOut } = useAuth()
+  if (me === undefined) return <div className="user-menu" />
+  return (
+    <div className="user-menu">
+      {me ? (
+        <>
+          <Link to="/my">{me.nameMasked}님</Link>
+          <button type="button" onClick={() => { signOut().catch(() => {}) }}>로그아웃</button>
+        </>
+      ) : (
+        <>
+          <Link to="/login">로그인</Link>
+          <Link to="/signup">회원가입</Link>
+        </>
+      )}
+    </div>
+  )
+}
+
+function Shell() {
   const [categories, setCategories] = useState<CategoryNode[]>([])
   const [open, setOpen] = useState<string | null>(null)   // 휴대폰에서 펼친 대분류
   const location = useLocation()
@@ -45,6 +76,7 @@ export default function Layout() {
               </div>
             ))}
           </nav>
+          <UserMenu />
         </div>
       </header>
       <main className="page">

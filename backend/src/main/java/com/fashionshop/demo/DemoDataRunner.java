@@ -53,6 +53,25 @@ public class DemoDataRunner implements ApplicationRunner {
         seedAdmins();
         seedProducts();
         seedCustomers();
+        prepareAdminFirstLogin();
+    }
+
+    /**
+     * 데모 관리자1을 "첫 로그인 대기"로: 관리자2가 임시 비밀번호(= .env의 DEMO_ADMIN_PASSWORD)를 발급해요.
+     * 사용자가 /admin/login 에서 들어와 새 비밀번호 + 자기 휴대폰 OTP 앱 등록 + 보안 서약을 하면 "사용"이 돼요.
+     * 한 번도 로그인하지 않았을 때만 (임시 비밀번호 24시간이 지났으면 켤 때마다 다시 발급).
+     */
+    private void prepareAdminFirstLogin() {
+        var row = jdbc.sql("""
+                SELECT admin_id, status, temp_password_expires_at > NOW(3) AS alive FROM admin
+                 WHERE login_email = 'admin1@example.com' AND last_login_at IS NULL""").query().listOfRows();
+        if (row.isEmpty()) return;
+        boolean alive = row.get(0).get("alive") != null && ((Number) row.get(0).get("alive")).intValue() == 1;
+        if ("ADMIN_STATUS.REGISTERED".equals(row.get(0).get("status")) && alive) return;
+        long admin1 = ((Number) row.get(0).get("admin_id")).longValue();
+        long admin2 = jdbc.sql("SELECT admin_id FROM admin WHERE login_email = 'admin2@example.com'").query(Long.class).single();
+        admins.reissueTempPassword(admin2, admin1, demoAdminPassword, "데모: 첫 로그인 설정 체험용 임시 비밀번호");
+        log.info("[데모] admin1@example.com 첫 로그인 대기 (임시 비밀번호 = .env의 DEMO_ADMIN_PASSWORD, 24시간)");
     }
 
     /** 회원 (2026-01-01 ~ 12-31 가입). 정지·해제는 관리자2가 처리 */

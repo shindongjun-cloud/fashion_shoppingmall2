@@ -1,0 +1,6 @@
+# 데모 실행(--spring.profiles.active=demo)에서만 쓰는 설정
+shop:
+  mail:
+    # ⚠️ 데모용: 진짜 메일 발송기가 없어서, 가입 인증 코드를 화면에도 보여 줘요.
+    #    이메일 인증의 의미가 없어지므로 진짜 운영에서는 절대 켜지 않아요 (기본값 false).
+    show-code-on-screen: true

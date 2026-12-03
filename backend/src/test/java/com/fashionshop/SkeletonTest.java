@@ -116,11 +116,17 @@ class SkeletonTest extends IntegrationTest {
                 null, 0, "");   // 고객 넣기는 DemoCustomerTest에서 따로 시험
         runner.run(null);
         runner.run(null);   // 두 번 켜도 늘지 않아요
-        assertThat(admins.countStaff()).isEqualTo(2);
+        // 다른 테스트(AdminAuthTest)가 만든 직원도 같은 DB에 있어서, 데모 두 계정만 셉니다
+        assertThat(count("SELECT COUNT(*) FROM admin WHERE login_email IN ('admin1@example.com', 'admin2@example.com')")).isEqualTo(2);
         assertThat(count("SELECT COUNT(*) FROM admin a JOIN admin_role r ON r.role_id = a.role_id "
-                + "WHERE r.role_code = 'SUPER' AND a.status = 'ADMIN_STATUS.ACTIVE'")).isEqualTo(2);
+                + "WHERE r.role_code = 'SUPER' AND a.login_email IN ('admin1@example.com', 'admin2@example.com')")).isEqualTo(2);
+        // 관리자1은 "첫 로그인 대기": 관리자2가 임시 비밀번호를 발급, OTP는 비어 있고 24시간 안에 만료 (AD-14, AD-73)
+        assertThat(count("SELECT COUNT(*) FROM admin WHERE login_email = 'admin1@example.com' AND status = 'ADMIN_STATUS.REGISTERED' "
+                + "AND otp_secret_encrypted IS NULL AND is_password_reset_required = 1 "
+                + "AND temp_password_expires_at BETWEEN NOW(3) + INTERVAL 23 HOUR AND NOW(3) + INTERVAL 24 HOUR")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM admin WHERE login_email = 'admin2@example.com' AND status = 'ADMIN_STATUS.ACTIVE'")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM audit_log WHERE target_table = 'AUDIT_TARGET_TABLE.ADMIN' "
-                + "AND after_value_json->>'$.password_hash' = '***'")).isEqualTo(2);   // 비밀번호는 감사 로그에 가려져요
+                + "AND after_value_json->>'$.password_hash' = '***' AND target_key_text IN (SELECT CONCAT('admin_id=', admin_id) FROM admin WHERE login_email IN ('admin1@example.com', 'admin2@example.com'))")).isEqualTo(3);   // 만들기 2번 + 임시 비밀번호 1번 (비밀번호는 감사 로그에 가려져요)
 
         // 시스템 계정은 최고 관리자가 아니라서 역할을 줄 수 없어요 (T26)
         long system = admins.systemAdminId();

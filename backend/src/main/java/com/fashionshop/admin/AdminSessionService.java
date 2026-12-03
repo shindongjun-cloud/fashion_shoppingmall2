@@ -1,0 +1,215 @@
+package com.fashionshop.admin;
+
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.fashionshop.common.crypto.CryptoService;
+import com.fashionshop.common.db.DbSession;
+import com.fashionshop.common.error.BusinessRuleException;
+
+/**
+ * 관리자 로그인 세션 (관리자 세션 테이블, docs/design/reduced/10-admin.md)
+ * - 로그인 = 이메일 + 비밀번호 + OTP 6자리. 5번 틀리면 잠금(AD-09) → 최고 관리자가 풀어 줘요
+ * - 임시 비밀번호(등록 상태)로 들어오면 "첫 설정" 세션: 비밀번호 변경·OTP 등록·서약 전에는 다른 화면 불가(AD-73)
+ * - 세션: 최대 8시간(AD-25), 30분 동안 아무것도 안 하면 만료
+ * - 쿠키에는 토큰 원문, DB에는 검색값(HMAC)만
+ * - 허용 IP(설정 shop.admin.allowed-ips)에서 접속했는지 세션에 기록 → 아니면 개인정보 열람을 막아요
+ */
+@Service
+public class AdminSessionService {
+
+    public static final int FAIL_LIMIT = 5;
+    public static final int SESSION_HOURS = 8;
+    public static final int IDLE_MINUTES = 30;
+    private static final String WRONG = "이메일, 비밀번호 또는 OTP가 틀렸어요";
+
+    public enum Stage { DONE, SETUP }
+
+    public record LoginResult(long adminId, String token, Stage stage) {
+    }
+
+    /** 요청마다 확인한 관리자. setup = 첫 설정 전(다른 화면 불가), mfaRecent = 10분 안에 OTP를 넣었음 (DB 시계로 계산) */
+    public record ActiveAdmin(long adminId, long sessionId, String roleCode, boolean superAdmin, boolean setup,
+                              boolean allowedIp, boolean mfaRecent) {
+    }
+
+    private final JdbcClient jdbc;
+    private final CryptoService crypto;
+    private final PasswordEncoder passwordEncoder;
+    private final DbSession dbSession;
+    private final List<String> allowedIps;
+    private final SecureRandom random = new SecureRandom();
+    private final String dummyHash;
+
+    public AdminSessionService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder, DbSession dbSession,
+                               @Value("${shop.admin.allowed-ips:127.0.0.1,0:0:0:0:0:0:0:1,::1}") List<String> allowedIps) {
+        this.jdbc = jdbc;
+        this.crypto = crypto;
+        this.passwordEncoder = passwordEncoder;
+        this.dbSession = dbSession;
+        this.allowedIps = allowedIps.stream().map(String::trim).toList();
+        this.dummyHash = passwordEncoder.encode("dummy-admin-password-for-timing");
+    }
+
+    /** 틀리면 실패 횟수를 남겨야 해서 BusinessRuleException에도 롤백하지 않아요 */
+    @Transactional(noRollbackFor = BusinessRuleException.class)
+    public LoginResult login(String email, String password, String otp, String ip, String device) {
+        String e = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+        var found = jdbc.sql("""
+                SELECT admin_id, password_hash, fail_count, status, otp_secret_encrypted, otp_registered_at,
+                       temp_password_expires_at > NOW(3) AS temp_alive, temp_password_expires_at IS NOT NULL AS has_temp
+                  FROM admin WHERE login_email = ? AND admin_type = 'ADMIN_TYPE.STAFF' FOR UPDATE""")
+                .param(e).query().listOfRows().stream().findFirst();
+        if (found.isEmpty()) {
+            passwordEncoder.matches(password == null ? "" : password, dummyHash);
+            throw new BusinessRuleException(WRONG);
+        }
+        Map<String, Object> r = found.get();
+        long adminId = ((Number) r.get("admin_id")).longValue();
+        String status = (String) r.get("status");
+        if ("ADMIN_STATUS.LOCKED".equals(status)) {
+            throw new BusinessRuleException("[AD-09] " + FAIL_LIMIT + "번 틀려서 잠긴 계정이에요. 최고 관리자에게 잠금 해제를 요청해 주세요");
+        }
+        boolean pwOk = password != null && r.get("password_hash") != null && passwordEncoder.matches(password, (String) r.get("password_hash"));
+        boolean registered = "ADMIN_STATUS.REGISTERED".equals(status);
+        // 등록 상태(임시 비밀번호)는 아직 OTP가 없어서 비밀번호만 봐요
+        boolean otpOk = registered || (r.get("otp_secret_encrypted") != null
+                && Totp.verify(crypto.decrypt((byte[]) r.get("otp_secret_encrypted")), otp, Instant.now()));
+        dbSession.set(DbSession.ADMIN_ID, adminId);
+        if (!pwOk || !otpOk) {
+            int fails = ((Number) r.get("fail_count")).intValue() + 1;
+            boolean lock = fails >= FAIL_LIMIT && !registered;
+            jdbc.sql("""
+                    UPDATE admin SET fail_count = ?, status = IF(?, 'ADMIN_STATUS.LOCKED', status), locked_at = IF(?, NOW(3), locked_at),
+                           updated_by = 'SYSTEM' WHERE admin_id = ?""")
+                    .params(Math.min(fails, FAIL_LIMIT), lock, lock, adminId).update();
+            throw new BusinessRuleException(lock
+                    ? "[AD-09] " + FAIL_LIMIT + "번 틀려서 계정이 잠겼어요. 최고 관리자에게 잠금 해제를 요청해 주세요"
+                    : WRONG + " (" + Math.min(fails, FAIL_LIMIT) + "/" + FAIL_LIMIT + ")");
+        }
+        if (registered && !truthy(r.get("temp_alive"))) {
+            throw new BusinessRuleException("[AD-15] 임시 비밀번호가 만료됐어요(발급 후 24시간). 최고 관리자에게 다시 발급받아 주세요");
+        }
+        if (!registered && !"ADMIN_STATUS.ACTIVE".equals(status)) {
+            throw new BusinessRuleException("사용할 수 없는 계정이에요 (정지 또는 퇴사)");
+        }
+
+        byte[] bytes = new byte[32];
+        random.nextBytes(bytes);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        String by = "ADMIN:" + adminId;
+        jdbc.sql("""
+                INSERT INTO admin_session (admin_id, session_token_hash, device_name, ip_hash, ip_masked, is_allowed_ip,
+                                           mfa_verified_at, last_activity_at, expires_at, created_by, updated_by)
+                VALUES (?, ?, ?, ?, ?, ?, IF(?, NULL, NOW(3)), NOW(3), NOW(3) + INTERVAL ? HOUR, ?, ?)""")
+                .params(adminId, tokenHash(token), device, crypto.hash("ip:" + ip), maskIp(ip), allowedIps.contains(ip) ? 1 : 0,
+                        registered, SESSION_HOURS, by, by)
+                .update();
+        long sessionId = jdbc.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
+        dbSession.set(DbSession.ADMIN_SESSION_ID, sessionId);
+        dbSession.set(DbSession.ADMIN_IP_MASKED, maskIp(ip));
+        jdbc.sql("UPDATE admin SET fail_count = 0, last_login_at = IF(?, last_login_at, NOW(3)), updated_by = ? WHERE admin_id = ?")
+                .params(registered, by, adminId).update();
+        return new LoginResult(adminId, token, registered ? Stage.SETUP : Stage.DONE);
+    }
+
+    /** 쿠키 토큰 → 살아 있는 관리자 세션. 30분 쉬었거나 8시간이 지났으면 만료로 바꾸고 비어 있어요 */
+    @Transactional
+    public Optional<ActiveAdmin> check(String token) {
+        if (token == null || token.isBlank() || token.length() > 100) return Optional.empty();
+        var found = jdbc.sql("""
+                SELECT s.admin_session_id, s.admin_id, s.is_allowed_ip,
+                       s.mfa_verified_at > NOW(3) - INTERVAL 10 MINUTE AS mfa_recent,
+                       s.expires_at > NOW(3) AND s.last_activity_at > NOW(3) - INTERVAL ? MINUTE AS alive,
+                       s.last_activity_at < NOW(3) - INTERVAL 1 MINUTE AS touch,
+                       a.status, r.role_code, r.is_super_admin
+                  FROM admin_session s JOIN admin a ON a.admin_id = s.admin_id
+                  LEFT JOIN admin_role r ON r.role_id = a.role_id AND r.status = 'USE_STATUS.ACTIVE'
+                 WHERE s.session_token_hash = ? AND s.status = 'ADMIN_SESSION_STATUS.ACTIVE'""")
+                .params(IDLE_MINUTES, tokenHash(token)).query().listOfRows().stream().findFirst();
+        if (found.isEmpty()) return Optional.empty();
+        var r = found.get();
+        long sessionId = ((Number) r.get("admin_session_id")).longValue();
+        long adminId = ((Number) r.get("admin_id")).longValue();
+        String status = (String) r.get("status");
+        boolean setup = "ADMIN_STATUS.REGISTERED".equals(status);
+        if (!truthy(r.get("alive")) || !(setup || "ADMIN_STATUS.ACTIVE".equals(status)) || r.get("role_code") == null) {
+            jdbc.sql("""
+                    UPDATE admin_session SET status = 'ADMIN_SESSION_STATUS.EXPIRED', ended_at = NOW(3), updated_by = 'SYSTEM'
+                     WHERE admin_session_id = ?""").param(sessionId).update();
+            return Optional.empty();
+        }
+        if (truthy(r.get("touch"))) {   // 활동 기록은 1분에 한 번만 (요청마다 쓰지 않게)
+            jdbc.sql("UPDATE admin_session SET last_activity_at = NOW(3), updated_by = ? WHERE admin_session_id = ?")
+                    .params("ADMIN:" + adminId, sessionId).update();
+        }
+        return Optional.of(new ActiveAdmin(adminId, sessionId, (String) r.get("role_code"), truthy(r.get("is_super_admin")),
+                setup, truthy(r.get("is_allowed_ip")), truthy(r.get("mfa_recent"))));
+    }
+
+    /** 개인정보 보기 전 재인증 (최근 10분 안에 OTP를 넣었어야 해요). 맞으면 세션의 마지막 2단계 인증 일시를 지금으로 */
+    @Transactional
+    public void reverify(ActiveAdmin admin, String otp) {
+        byte[] enc = jdbc.sql("SELECT otp_secret_encrypted FROM admin WHERE admin_id = ?").param(admin.adminId())
+                .query(byte[].class).single();
+        if (enc == null || !Totp.verify(crypto.decrypt(enc), otp, Instant.now())) {
+            throw new BusinessRuleException("OTP 코드가 맞지 않아요");
+        }
+        jdbc.sql("UPDATE admin_session SET mfa_verified_at = NOW(3), updated_by = ? WHERE admin_session_id = ?")
+                .params("ADMIN:" + admin.adminId(), admin.sessionId()).update();
+    }
+
+    @Transactional
+    public void logout(String token) {
+        if (token == null || token.isBlank()) return;
+        jdbc.sql("""
+                UPDATE admin_session SET status = 'ADMIN_SESSION_STATUS.LOGGED_OUT', ended_at = NOW(3), updated_by = CONCAT('ADMIN:', admin_id)
+                 WHERE session_token_hash = ? AND status = 'ADMIN_SESSION_STATUS.ACTIVE'""").param(tokenHash(token)).update();
+    }
+
+    /** 내 정보 (화면 머리글용) */
+    public record Me(long adminId, String email, String name, String roleCode, String roleName, boolean superAdmin,
+                     boolean setup, boolean allowedIp) {
+    }
+
+    @Transactional(readOnly = true)
+    public Me me(ActiveAdmin a) {
+        return jdbc.sql("""
+                SELECT a.admin_id, a.login_email, a.admin_name, r.role_code, r.role_name
+                  FROM admin a JOIN admin_role r ON r.role_id = a.role_id WHERE a.admin_id = ?""")
+                .param(a.adminId())
+                .query((rs, i) -> new Me(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
+                        a.superAdmin(), a.setup(), a.allowedIp()))
+                .single();
+    }
+
+    private String tokenHash(String token) {
+        return crypto.hash("admin-session:" + token);
+    }
+
+    static boolean truthy(Object v) {
+        return v != null && (v instanceof Boolean b ? b : ((Number) v).intValue() != 0);
+    }
+
+    /** IPv4 앞 2자리만, IPv6 앞 2묶음만 */
+    public static String maskIp(String ip) {
+        if (ip == null || ip.isBlank()) return "*";
+        if (ip.contains(".") && !ip.contains(":")) {
+            String[] p = ip.split("\\.");
+            return p.length == 4 ? p[0] + "." + p[1] + ".*.*" : "*";
+        }
+        String[] p = ip.split(":");
+        return p.length >= 2 ? p[0] + ":" + p[1] + ":*" : "*";
+    }
+}

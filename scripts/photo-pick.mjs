@@ -4,6 +4,7 @@
 //   node scripts/photo-pick.mjs search <작업폴더>   → 카테고리마다 후보를 모아 <작업폴더>/candidates.json + 확인용 모음 HTML
 //                                                    (시간당 50번 한도: 다 쓰면 기다렸다가 이어서. 끊겨도 다시 돌리면 이어서 해요)
 //   (사람/Claude가 모음을 눈으로 보고 <작업폴더>/picks.txt 작성: 아래 readPicks 설명)
+//   node scripts/photo-pick.mjs group <작업폴더>    → picks-single.txt(사진 1장 = 상품 1개)를 컬러 2~4개 묶음으로 picks.txt에
 //   node scripts/photo-pick.mjs build <작업폴더>    → backend/src/main/resources/demo/products.json
 //   node scripts/photo-pick.mjs track <작업폴더>    → 고른 사진마다 Unsplash에 "사용함" 신호 (API 가이드라인, 한도 때문에 오래 걸려요)
 //
@@ -186,34 +187,45 @@ async function search(dir) {
   console.log('후보 모으기 끝');
 }
 
+/** picks.txt → products.json. 상품 하나 = 사진 묶음(컬러마다 사진 1장) */
 function build(dir) {
   const cand = JSON.parse(fs.readFileSync(path.join(dir, 'candidates.json'), 'utf8'));
   const picks = readPicks(dir);
   const used = new Set();
   const out = { source: 'Unsplash (https://unsplash.com/license) — 작가와 Unsplash 출처를 사진 아래에 표시해요 (검증 필요)',
                 colors: COLORS.map(([code, name, hex, family]) => ({ code, name, hex, family })), categories: [] };
+  const sizes = {};
   for (const top of CATEGORIES) {
     out.categories.push({ code: top.code, name: top.name, children: top.children.map((c) => {
-      const chosen = (picks[c.code] || []).map(({ i, color, from }) => {
-        const p = cand[from || c.code]?.[i];
-        if (!p) throw new Error(`${c.code}: ${from || c.code} ${i}번 후보가 없어요`);
-        if (used.has(p.id)) throw new Error(`${c.code}: 같은 사진을 두 번 골랐어요 (${p.id})`);
-        used.add(p.id);
-        if (color && !COLORS.some((k) => k[0] === color)) throw new Error(`${c.code} ${i}번: 모르는 컬러 ${color}`);
-        // raw 주소의 ixid는 남겨야 해요 (가이드라인). 크기는 뒤에 붙여요
-        return { photoId: p.id, url: `${p.raw}&w=900&h=1200&fit=crop&crop=entropy&q=80&fm=jpg`,
-                 pageUrl: `${p.pageUrl}?${UTM}`, photographer: p.photographer, photographerUrl: `${p.photographerUrl}?${UTM}`,
-                 alt: p.alt, color: color || p.color };
+      const products = (picks[c.code] || []).map((group) => {
+        const colorsInProduct = new Set();
+        const colors = group.map(({ i, color, from }) => {
+          const p = cand[from || c.code]?.[i];
+          if (!p) throw new Error(`${c.code}: ${from || c.code} ${i}번 후보가 없어요`);
+          if (used.has(p.id)) throw new Error(`${c.code}: 같은 사진을 두 번 골랐어요 (${p.id})`);
+          used.add(p.id);
+          if (!COLORS.some((k) => k[0] === color)) throw new Error(`${c.code} ${i}번: 모르는 컬러 ${color}`);
+          if (colorsInProduct.has(color)) throw new Error(`${c.code}: 한 상품에 같은 컬러 ${color}가 두 번 있어요`);
+          colorsInProduct.add(color);
+          // raw 주소의 ixid는 남겨야 해요 (가이드라인). 크기는 뒤에 붙여요
+          return { photoId: p.id, url: `${p.raw}&w=900&h=1200&fit=crop&crop=entropy&q=80&fm=jpg`,
+                   pageUrl: `${p.pageUrl}?${UTM}`, photographer: p.photographer, photographerUrl: `${p.photographerUrl}?${UTM}`,
+                   alt: p.alt, color };
+        });
+        sizes[colors.length] = (sizes[colors.length] || 0) + 1;
+        return { colors };
       });
-      if (chosen.length < 15) console.warn(`⚠️ ${c.code} ${c.name}: ${chosen.length}개 (15개 미만)`);
       const { q, noun, ...meta } = c;
-      return { ...meta, products: chosen };
+      return { ...meta, products };
     }) });
   }
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, JSON.stringify(out, null, 1));
-  const n = out.categories.flatMap((t) => t.children).reduce((s, c) => s + c.products.length, 0);
-  console.log(`products.json: 상품 ${n}개`);
+  const all = out.categories.flatMap((t) => t.children);
+  const n = all.reduce((s, c) => s + c.products.length, 0);
+  console.log(`products.json: 상품 ${n}개, 컬러(사진) ${used.size}개`);
+  console.log('컬러 수별 상품:', Object.entries(sizes).map(([k, v]) => `${k}컬러 ${v}개`).join(', '));
+  console.log(all.map((c) => `${c.code} ${c.products.length}`).join(' | '));
 }
 
 /** 고른 사진마다 download_location 호출 (끊겨도 이어서: <작업폴더>/tracked.json) */
@@ -223,7 +235,8 @@ async function track(dir) {
   const picks = readPicks(dir);
   const doneFile = path.join(dir, 'tracked.json');
   const done = new Set(fs.existsSync(doneFile) ? JSON.parse(fs.readFileSync(doneFile, 'utf8')) : []);
-  const todo = Object.entries(picks).flatMap(([code, list]) => list.map(({ i, from }) => cand[from || code][i])).filter((p) => !done.has(p.id));
+  const todo = Object.entries(picks).flatMap(([code, groups]) => groups.flat().map(({ i, from }) => cand[from || code][i]))
+    .filter((p) => !done.has(p.id));
   console.log(`보낼 신호 ${todo.length}개`);
   for (const p of todo) {
     await api(p.downloadLocation, key);
@@ -234,26 +247,82 @@ async function track(dir) {
 }
 
 /**
- * 고른 목록: <작업폴더>/picks.txt (한 줄 = 카테고리 하나)
- *   OUTER-JK 0:BE 1:BR 3:BK      ← 후보 번호:컬러
- *   TOP-HD 0:BK TOP-SW#2:BK      ← 다른 카테고리 후보를 가져올 때 "카테고리#번호"
+ * 고른 목록: <작업폴더>/picks.txt (한 줄 = 카테고리 하나, 띄어쓰기 = 상품 구분, + = 같은 상품의 다른 컬러)
+ *   OUTER-JK 0:BE+1:BR+3:BK 8:DN+10:BK   ← 후보 번호:컬러. 첫 번째가 대표 컬러
+ *   TOP-HD 0:BK+TOP-SW#2:GY              ← 다른 카테고리 후보를 가져올 때 "카테고리#번호"
  */
-function readPicks(dir) {
+function readPicks(dir, file = 'picks.txt') {
   const picks = {};
-  for (const line of fs.readFileSync(path.join(dir, 'picks.txt'), 'utf8').split(/\r?\n/)) {
+  for (const line of fs.readFileSync(path.join(dir, file), 'utf8').split(/\r?\n/)) {
     const [code, ...items] = line.trim().split(/\s+/);
     if (!code) continue;
-    picks[code] = items.map((t) => {
+    picks[code] = items.map((g) => g.split('+').map((t) => {
       const m = t.match(/^(?:([A-Z]+-[A-Z]+)#)?(\d+):([A-Z]{2})$/);
       if (!m) throw new Error(`${code}: 읽을 수 없는 항목 ${t}`);
       return { from: m[1], i: Number(m[2]), color: m[3] };
-    });
+    }));
   }
   return picks;
 }
 
+/**
+ * 사진 1장 = 상품 1개였던 목록(picks-single.txt)을 "비슷한 옷끼리, 서로 다른 컬러 2~4개" 묶음으로 바꿔 picks.txt에 써요.
+ * 비슷함 = 사진 설명(alt)에 같은 낱말이 많은 것 (예: "hooded", "zip", "denim"). 컬러마다 사진이 다른 옷이라 완전히 같지는 않아요.
+ * 어느 상품에도 못 들어간 사진(같은 컬러만 남은 경우)은 빼요.
+ */
+function group(dir) {
+  const cand = JSON.parse(fs.readFileSync(path.join(dir, 'candidates.json'), 'utf8'));
+  const single = readPicks(dir, 'picks-single.txt');
+  const STOP = new Set(['a', 'an', 'the', 'and', 'in', 'on', 'of', 'with', 'at', 'to', 'is', 'man', 'men', 'person', 'wearing',
+    'standing', 'sitting', 'his', 'her', 'for', 'by', 'from', 'near', 'next', 'front', 'while', 'that', 'it', 'photo', 'white',
+    'black', 'blue', 'red', 'green', 'brown', 'gray', 'grey', 'beige', 'navy', 'yellow', 'orange', 'pink', 'purple', 'khaki']);
+  const words = (alt) => new Set(String(alt || '').toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2 && !STOP.has(w)));
+  const sim = (a, b) => { let n = 0; for (const w of a) if (b.has(w)) n++; return n / Math.max(1, Math.min(a.size, b.size)); };
+  const lines = [];
+  let dropped = 0;
+  for (const [code, list] of Object.entries(single)) {
+    const items = list.flat().map((it) => ({ ...it, w: words(cand[it.from || code][it.i].alt) }));
+    const left = [...items];
+    const groups = [];
+    while (left.length) {
+      const seed = left.shift();
+      const g = [seed];
+      // 남은 사진 수에 맞춰 3개를 기본으로, 끝에 1장이 남지 않게 조절
+      const want = left.length + 1 === 4 ? 4 : left.length + 1 === 2 ? 2 : Math.min(3, left.length + 1);
+      while (g.length < want) {
+        let best = -1, bestScore = -1;
+        left.forEach((x, k) => {
+          if (g.some((y) => y.color === x.color)) return;
+          const s = g.reduce((t, y) => t + sim(x.w, y.w), 0);
+          if (s > bestScore) { bestScore = s; best = k; }
+        });
+        if (best < 0) break;
+        g.push(left.splice(best, 1)[0]);
+      }
+      groups.push(g);
+    }
+    // 1장짜리: 컬러가 겹치지 않는 3장 이하 묶음 중 가장 비슷한 곳에 넣고, 없으면 빼요
+    const final = groups.filter((g) => g.length >= 2);
+    for (const g of groups.filter((g) => g.length < 2)) {
+      const x = g[0];
+      let best = null, bestScore = -1;
+      for (const h of final) {
+        if (h.length >= 4 || h.some((y) => y.color === x.color)) continue;
+        const s = h.reduce((t, y) => t + sim(x.w, y.w), 0);
+        if (s > bestScore) { bestScore = s; best = h; }
+      }
+      if (best) best.push(x); else dropped++;
+    }
+    const tok = (it) => `${it.from ? it.from + '#' : ''}${it.i}:${it.color}`;
+    lines.push(`${code} ${final.map((g) => g.map(tok).join('+')).join(' ')}`);
+  }
+  fs.writeFileSync(path.join(dir, 'picks.txt'), lines.join('\n') + '\n');
+  console.log(`picks.txt 작성 (뺀 사진 ${dropped}장)`);
+}
+
 const [cmd, dir] = process.argv.slice(2);
 if (cmd === 'search') await search(dir);
+else if (cmd === 'group') group(dir);
 else if (cmd === 'build') build(dir);
 else if (cmd === 'track') await track(dir);
-else if (cmd) console.log('사용: node scripts/photo-pick.mjs search|build|track <작업폴더>');
+else if (cmd) console.log('사용: node scripts/photo-pick.mjs search|group|build|track <작업폴더>');

@@ -78,7 +78,8 @@ final class DemoNames {
             default -> "캐주얼 룩에 포인트가 되는 데일리 아이템이에요.";
         };
         String[] care = {"세탁 전 케어라벨을 꼭 확인해 주세요.", "첫 세탁은 단독 손세탁을 권장해요.", "직사광선을 피해 그늘에서 말려 주세요."};
-        return colorName + " 컬러의 " + name + "입니다. " + fit + " " + care[r.nextInt(care.length)]
+        // colorName: 컬러가 여럿이면 "블랙, 네이비, 그레이"
+        return colorName + " 컬러로 나온 " + name + "입니다. " + fit + " " + care[r.nextInt(care.length)]
                 + "\n※ 모니터 환경에 따라 실제 색상과 다를 수 있어요. (데모 상품: 실제로 판매하지 않아요)";
     }
 
