@@ -1,0 +1,31 @@
+# 개발용 MySQL 8.4 (스프링 백엔드용)
+# 켜기: docker compose up -d   끄기: docker compose stop   데이터까지 지우기: docker compose down -v
+# 비밀번호는 같은 폴더의 .env에서 읽어요 (.env는 Git에 올라가지 않아요)
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: shop-mysql
+    ports:
+      - "3308:3306"   # 3306은 다른 MySQL과 겹칠 수 있고, 3307은 SQL 시험용 컨테이너가 써요
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: shop
+      MYSQL_USER: shop_owner                 # 테이블·트리거를 만드는 계정 (Flyway)
+      MYSQL_PASSWORD: ${SHOP_DB_OWNER_PASSWORD}
+      SHOP_DB_APP_PASSWORD: ${SHOP_DB_APP_PASSWORD}
+      TZ: Asia/Seoul
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --log-bin-trust-function-creators=1  # shop_owner가 트리거용 함수를 만들 수 있게
+      - --default-time-zone=+09:00
+    volumes:
+      - shop-mysql-data:/var/lib/mysql
+      - ./docker/mysql-init:/docker-entrypoint-initdb.d:ro   # 처음 만들 때 한 번만 실행
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  shop-mysql-data:

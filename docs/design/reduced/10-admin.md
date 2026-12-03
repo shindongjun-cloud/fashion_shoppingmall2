@@ -77,7 +77,7 @@
 | | 마지막 로그인 일시 | lastLoginAt | 90일이 지나면 자동 정지 |
 | | 🆕 OTP 비밀값 암호문 | otpSecretEncrypted | OTP 앱 1개(2단계 인증 수단 테이블 대신). 직원이 사용이면 필수. **분실하면 최고 관리자가 비워요**(복구 코드 대신) |
 | | 🆕 OTP 등록 일시 | otpRegisteredAt | 등록을 마친 때. 휴대폰을 바꾸면 새로 바뀌어요 |
-| FK | 보안 서약 약관ID | securityPledgeTermsId | 동의한 서약문 버전. 새 버전이 나오면 다음 로그인 때 다시 받아요 |
+| FK | 보안 서약 약관ID | securityPledgeTermsId | 동의한 서약문 버전(약관 구분이 "관리자 보안 서약"인 약관, C-87). 새 버전이 나오면 다음 로그인 때 다시 받아요 |
 | | 보안 서약 동의 일시 | securityPledgeAgreedAt | 직원이 사용이면 필수 |
 | | 관리자 상태 | status | **등록**(임시 비밀번호 발급, 첫 로그인 전), 사용, 잠금, 정지, 퇴사 |
 | | 정지 사유 | suspendReason | 정지면 필수 |

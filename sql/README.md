@@ -11,7 +11,7 @@
 | `ddl/01_customer.sql` ~ `11_review.sql` | 도메인별 CREATE TABLE (PK·UK·CHECK·인덱스·생성 칸) |
 | `ddl/90_foreign_keys.sql` | 모든 FK (도메인끼리 서로 가리켜서 테이블을 다 만든 뒤에 걺) |
 | `ddl/91_triggers.sql` | 트리거 28개 (MySQL 트리거 143개) + 내부용 함수·프로시저 9개 |
-| `data/01_common_code.sql` | 코드 그룹 159개 · 코드 723개 · 설정 값 |
+| `data/01_common_code.sql` | 코드 그룹 159개 · 코드 724개 · 설정 값 |
 | `gen/` | 위 파일을 만드는 생성기 (손으로 `ddl/`을 고치지 않음) |
 | `test/` | 넣어 보기·거부 시험 |
 | `original/` | 원본 설계 기준 옛 SQL (보관) |

@@ -1,7 +1,10 @@
 -- =====================================================================
 -- 90_foreign_keys.sql : 모든 FK (테이블을 다 만든 뒤 겁니다. 도메인끼리 서로 가리키기 때문)
 -- 이 파일은 sql/gen/generate.js가 만듭니다.
+-- FK 검사를 잠시 꺼요: 빈 테이블이라 검사할 행이 없고, 켜 두면 FK마다 테이블을 통째로 복사해서 아주 느려요(404개에 약 2분).
+-- ⚠️ 데이터가 들어 있는 DB에 FK를 새로 걸 때는 이 방법을 쓰지 마세요(기존 행을 검사하지 않음).
 -- =====================================================================
+SET FOREIGN_KEY_CHECKS = 0;
 ALTER TABLE customer ADD CONSTRAINT fk_customer_customer_type_code FOREIGN KEY (customer_type) REFERENCES common_code (code_id) ON DELETE RESTRICT ON UPDATE RESTRICT;
 ALTER TABLE member ADD CONSTRAINT fk_member_status_code FOREIGN KEY (status) REFERENCES common_code (code_id) ON DELETE RESTRICT ON UPDATE RESTRICT;
 ALTER TABLE member ADD CONSTRAINT fk_member_customer FOREIGN KEY (member_id) REFERENCES customer (customer_id) ON DELETE RESTRICT ON UPDATE RESTRICT;
@@ -405,3 +408,4 @@ ALTER TABLE review ADD CONSTRAINT fk_review_sku FOREIGN KEY (sku_id, product_id)
 ALTER TABLE review ADD CONSTRAINT fk_review_hidden_by FOREIGN KEY (hidden_by_admin_id) REFERENCES admin (admin_id) ON DELETE RESTRICT ON UPDATE RESTRICT;
 ALTER TABLE review ADD CONSTRAINT fk_review_reply_admin FOREIGN KEY (reply_admin_id) REFERENCES admin (admin_id) ON DELETE RESTRICT ON UPDATE RESTRICT;
 ALTER TABLE review_image ADD CONSTRAINT fk_review_image_review FOREIGN KEY (review_id) REFERENCES review (review_id) ON DELETE RESTRICT ON UPDATE RESTRICT;
+SET FOREIGN_KEY_CHECKS = 1;

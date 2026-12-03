@@ -24,7 +24,7 @@ CREATE TABLE admin (
   last_login_at                    DATETIME(3) NULL COMMENT '마지막 로그인 일시: 90일이 지나면 자동 정지',
   otp_secret_encrypted             VARBINARY(1024) NULL COMMENT 'OTP 비밀값 암호문: OTP 앱 1개(2단계 인증 수단 테이블 대신). 직원이 사용이면 필수. 분실하면 최고 관리자가 비워요(복구 코드 대신)',
   otp_registered_at                DATETIME(3) NULL COMMENT 'OTP 등록 일시: 등록을 마친 때. 휴대폰을 바꾸면 새로 바뀌어요',
-  security_pledge_terms_id         BIGINT UNSIGNED NULL COMMENT '보안 서약 약관ID: 동의한 서약문 버전. 새 버전이 나오면 다음 로그인 때 다시 받아요',
+  security_pledge_terms_id         BIGINT UNSIGNED NULL COMMENT '보안 서약 약관ID: 동의한 서약문 버전(약관 구분이 "관리자 보안 서약"인 약관, C-87). 새 버전이 나오면 다음 로그인 때 다시 받아요',
   security_pledge_agreed_at        DATETIME(3) NULL COMMENT '보안 서약 동의 일시: 직원이 사용이면 필수',
   status                           VARCHAR(71) NOT NULL DEFAULT 'ADMIN_STATUS.REGISTERED' COMMENT '관리자 상태: 등록(임시 비밀번호 발급, 첫 로그인 전), 사용, 잠금, 정지, 퇴사',
   suspend_reason                   VARCHAR(300) NULL COMMENT '정지 사유: 정지면 필수',

@@ -176,7 +176,7 @@ CREATE TABLE member_address (
 -- 약관 (12칸)
 CREATE TABLE terms (
   terms_id                         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '약관ID: 약관 1버전마다 1행',
-  terms_type                       VARCHAR(71) NOT NULL COMMENT '약관 구분: 이용약관, 개인정보 수집·이용, 비회원 개인정보, 마케팅 수신, 구매 조건(만 19세 확인 문구 포함), 에이전트 이용 약관',
+  terms_type                       VARCHAR(71) NOT NULL COMMENT '약관 구분: 이용약관, 개인정보 수집·이용, 비회원 개인정보, 마케팅 수신, 구매 조건(만 19세 확인 문구 포함), 에이전트 이용 약관, 관리자 보안 서약',
   terms_version                    VARCHAR(10) NOT NULL COMMENT '약관 버전: 1.0, 1.1',
   terms_title                      VARCHAR(200) NOT NULL COMMENT '약관 제목: 동의 화면 제목',
   terms_content                    MEDIUMTEXT NOT NULL COMMENT '약관 본문: 동의 당시 원문. 확정 뒤 수정 금지(트리거)',

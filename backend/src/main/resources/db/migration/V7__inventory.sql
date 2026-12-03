@@ -1,0 +1,396 @@
+-- 자동 복사본: sql/ddl/06_inventory.sql (node sql/gen/to-flyway.js). 여기서 고치지 마세요.
+-- =====================================================================
+-- 06_inventory.sql : 테이블 14개 · 213칸 (MySQL 8.4, 축소 설계)
+-- 설계: docs/design/reduced/06-inventory.md
+-- 이 파일은 sql/gen/generate.js가 만듭니다. 직접 고치지 말고 문서·spec을 고친 뒤 다시 만드세요.
+-- FK는 90_foreign_keys.sql, 트리거는 91_triggers.sql에 있습니다.
+-- =====================================================================
+SET NAMES utf8mb4;
+
+-- 재고 보관 위치 (14칸)
+CREATE TABLE stock_location (
+  stock_location_id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '재고 보관 위치ID: 잔고·원장·입고·출고가 가리켜요',
+  location_code                    VARCHAR(20) NOT NULL COMMENT '재고 보관 위치 코드: WH-OUT. 라벨용',
+  location_name                    VARCHAR(100) NOT NULL COMMENT '재고 보관 위치 이름: "본사 출고 창고"',
+  location_type                    VARCHAR(71) NOT NULL COMMENT '재고 보관 위치 구분: 출고 창고, 반품 센터, 불량 보관, 촬영·샘플. 반품 센터는 1곳(조건부 UK)',
+  is_sellable                      TINYINT(1) NOT NULL DEFAULT 0 COMMENT '판매 위치 여부: 예인 위치의 정상 재고만 판매 가능 재고. 출고 창고만 예',
+  is_shippable                     TINYINT(1) NOT NULL DEFAULT 0 COMMENT '출고 가능 위치 여부: 출고 창고·반품 센터(반품 반송)는 예',
+  zip_code                         CHAR(5) NOT NULL COMMENT '위치 우편번호: 택배 집하지·반품 안내용',
+  address                          VARCHAR(300) NOT NULL COMMENT '위치 기본 주소: 반품 안내 주소는 반품 센터의 이 주소예요',
+  detail_address                   VARCHAR(200) NULL COMMENT '위치 상세 주소: 건물·층',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'USE_STATUS.ACTIVE' COMMENT '재고 보관 위치 상태: 사용 또는 중지. 잔고가 남으면 중지 불가',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (stock_location_id),
+  UNIQUE KEY uk_stock_location_1 (location_code),
+  UNIQUE KEY uk_stock_location_2 (((CASE WHEN location_type = 'STOCK_LOCATION_TYPE.RETURN_CENTER' THEN location_type END))) /* IV-182 반품 센터 1곳 */,
+  CONSTRAINT ck_stock_location_location_type_grp CHECK (location_type IS NULL OR LEFT(location_type, 20) = 'STOCK_LOCATION_TYPE.'),
+  CONSTRAINT ck_stock_location_is_sellable_bool CHECK (is_sellable IN (0, 1)),
+  CONSTRAINT ck_stock_location_is_shippable_bool CHECK (is_shippable IN (0, 1)),
+  CONSTRAINT ck_stock_location_status_grp CHECK (status IS NULL OR LEFT(status, 11) = 'USE_STATUS.'),
+  CONSTRAINT ck_stock_location_sellable CHECK (is_sellable = 0 OR location_type = 'STOCK_LOCATION_TYPE.WAREHOUSE') /* IV-04 */,
+  CONSTRAINT ck_stock_location_shippable CHECK (is_shippable = 0 OR location_type IN ('STOCK_LOCATION_TYPE.WAREHOUSE','STOCK_LOCATION_TYPE.RETURN_CENTER')),
+  CONSTRAINT ck_stock_location_zip CHECK (REGEXP_LIKE(zip_code, '^[0-9]{5}$')) /* IV-02 */
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='재고 보관 위치';
+
+-- 재고 잔고 (12칸)
+CREATE TABLE stock_balance (
+  sku_id                           BIGINT UNSIGNED NOT NULL COMMENT 'SKU ID: 어느 SKU인지',
+  stock_location_id                BIGINT UNSIGNED NOT NULL COMMENT '재고 보관 위치ID: 어느 위치인지',
+  grade_type                       VARCHAR(71) NOT NULL COMMENT '재고 등급 구분: 정상, 검수 대기, 불량, 보류',
+  on_hand_quantity                 INT NOT NULL DEFAULT 0 COMMENT '실재고 수량: 실제 개수. T14만 바꿔요. 0 이상',
+  reserved_quantity                INT NOT NULL DEFAULT 0 COMMENT '예약 수량: 결제 중·출고 대기 개수. T15만 바꿔요. 0 ≤ 예약 ≤ 실재고',
+  last_ledger_id                   BIGINT UNSIGNED NULL COMMENT '마지막 반영 재고 원장ID: 매일 원장 합계와 대조하는 기준',
+  last_changed_at                  DATETIME(3) NULL COMMENT '마지막 수량 변동 일시: 실재고가 바뀐 때(예약만 바뀌어도 수정일시는 바뀌어서 따로 둬요). 오래 안 팔린 재고 찾기',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'USE_STATUS.ACTIVE' COMMENT '재고 잔고 상태: 사용 또는 사용 안 함(수량이 모두 0일 때만)',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (sku_id, stock_location_id, grade_type),
+  CONSTRAINT ck_stock_balance_grade_type_grp CHECK (grade_type IS NULL OR LEFT(grade_type, 12) = 'STOCK_GRADE.'),
+  CONSTRAINT ck_stock_balance_status_grp CHECK (status IS NULL OR LEFT(status, 11) = 'USE_STATUS.'),
+  CONSTRAINT ck_stock_balance_on_hand CHECK (on_hand_quantity >= 0) /* IV-11 */,
+  CONSTRAINT ck_stock_balance_reserved CHECK (reserved_quantity >= 0 AND reserved_quantity <= on_hand_quantity) /* IV-12 마지막 1개 동시 결제 차단 */,
+  CONSTRAINT ck_stock_balance_reserved_grade CHECK (reserved_quantity = 0 OR grade_type = 'STOCK_GRADE.NORMAL') /* IV-13 */,
+  CONSTRAINT ck_stock_balance_disabled_zero CHECK (status <> 'USE_STATUS.DISABLED' OR (on_hand_quantity = 0 AND reserved_quantity = 0)) /* IV-17 */
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='재고 잔고';
+
+-- 재고 원장 (22칸)
+CREATE TABLE stock_ledger (
+  stock_ledger_id                  BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '재고 원장ID: 변동 1건. 고치거나 지우지 않고 틀리면 조정으로 바로잡아요',
+  sku_id                           BIGINT UNSIGNED NOT NULL COMMENT 'SKU ID: (SKU, 위치, 등급) 복합 FK로 잔고 1줄',
+  stock_location_id                BIGINT UNSIGNED NOT NULL COMMENT '재고 보관 위치ID: 변동이 생긴 위치',
+  grade_type                       VARCHAR(71) NOT NULL COMMENT '재고 등급 구분: 변동이 생긴 등급',
+  movement_type                    VARCHAR(71) NOT NULL COMMENT '재고 변동 구분: 입고, 출고, 반품 입고, 반품 검수 빼기·더하기, 반품 반송, 위치 이동 빼기·더하기, 등급 변경 빼기·더하기, 분실, 파손, 폐기, 협력사 반품, 재고 처분, 실사 차이',
+  change_quantity                  INT NOT NULL COMMENT '변동 수량: +/−, 0 아님. 부호는 변동 구분과 맞아야 해요',
+  balance_after_quantity           INT NOT NULL DEFAULT 0 COMMENT '변동 후 실재고 수량: T14가 채워요. "그때 몇 개였나"',
+  occurred_at                      DATETIME(3) NOT NULL COMMENT '수량 변동 일시: 물건이 실제로 움직인 때(출고는 택배 집하 시각)',
+  receipt_id                       BIGINT UNSIGNED NULL COMMENT '입고ID: 입고 때문이면 (입고ID, 순번)',
+  receipt_item_seq                 INT UNSIGNED NULL COMMENT '입고 품목 순번: 위와 짝',
+  shipment_id                      BIGINT UNSIGNED NULL COMMENT '출고ID: 출고·반품 반송이면 (출고ID, 순번)',
+  shipment_item_seq                INT UNSIGNED NULL COMMENT '출고 상품 순번: 위와 짝',
+  return_receipt_id                BIGINT UNSIGNED NULL COMMENT '반품 입고ID: 반품 입고·검수면 (반품 입고ID, 순번)',
+  return_receipt_item_seq          INT UNSIGNED NULL COMMENT '반품 입고 품목 순번: 위와 짝',
+  stock_adjustment_id              BIGINT UNSIGNED NULL COMMENT '재고 조정ID: 이동·등급 변경·분실 등이면 (조정ID, 순번). 전표 4종 중 정확히 하나',
+  stock_adjustment_item_seq        INT UNSIGNED NULL COMMENT '재고 조정 품목 순번: 위와 짝',
+  lot_receipt_id                   BIGINT UNSIGNED NULL COMMENT '로트 입고ID: 원래 어느 입고분이었나. 출고는 먼저 들어온 것부터',
+  lot_receipt_item_seq             INT UNSIGNED NULL COMMENT '로트 입고 품목 순번: 위와 짝. 기초 재고는 비어 있을 수 있어요',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (stock_ledger_id),
+  KEY ix_stock_ledger_1 (sku_id, stock_location_id, grade_type, stock_ledger_id),
+  KEY ix_stock_ledger_2 (occurred_at),
+  CONSTRAINT ck_stock_ledger_grade_type_grp CHECK (grade_type IS NULL OR LEFT(grade_type, 12) = 'STOCK_GRADE.'),
+  CONSTRAINT ck_stock_ledger_movement_type_grp CHECK (movement_type IS NULL OR LEFT(movement_type, 20) = 'STOCK_MOVEMENT_TYPE.'),
+  CONSTRAINT ck_stock_ledger_qty CHECK (change_quantity <> 0) /* IV-19 */,
+  CONSTRAINT ck_stock_ledger_pairs CHECK ((receipt_id IS NULL) = (receipt_item_seq IS NULL) AND (shipment_id IS NULL) = (shipment_item_seq IS NULL) AND (return_receipt_id IS NULL) = (return_receipt_item_seq IS NULL) AND (stock_adjustment_id IS NULL) = (stock_adjustment_item_seq IS NULL) AND (lot_receipt_id IS NULL) = (lot_receipt_item_seq IS NULL)) /* IV-20, IV-25 짝 칸 */,
+  CONSTRAINT ck_stock_ledger_one_voucher CHECK ((receipt_id IS NOT NULL) + (shipment_id IS NOT NULL) + (return_receipt_id IS NOT NULL) + (stock_adjustment_id IS NOT NULL) = 1) /* IV-20 전표 4종 중 하나 */,
+  CONSTRAINT ck_stock_ledger_voucher_type CHECK ((movement_type <> 'STOCK_MOVEMENT_TYPE.RECEIPT' OR receipt_id IS NOT NULL) AND (movement_type NOT IN ('STOCK_MOVEMENT_TYPE.SHIPMENT','STOCK_MOVEMENT_TYPE.RETURN_BACK') OR shipment_id IS NOT NULL) AND (movement_type NOT IN ('STOCK_MOVEMENT_TYPE.RETURN_RECEIPT','STOCK_MOVEMENT_TYPE.RETURN_INSPECT_OUT','STOCK_MOVEMENT_TYPE.RETURN_INSPECT_IN') OR return_receipt_id IS NOT NULL) AND (movement_type NOT IN ('STOCK_MOVEMENT_TYPE.MOVE_OUT','STOCK_MOVEMENT_TYPE.MOVE_IN','STOCK_MOVEMENT_TYPE.GRADE_OUT','STOCK_MOVEMENT_TYPE.GRADE_IN','STOCK_MOVEMENT_TYPE.LOST','STOCK_MOVEMENT_TYPE.DAMAGED','STOCK_MOVEMENT_TYPE.DISPOSAL','STOCK_MOVEMENT_TYPE.PARTNER_RETURN','STOCK_MOVEMENT_TYPE.LIQUIDATION','STOCK_MOVEMENT_TYPE.STOCKTAKE_DIFF') OR stock_adjustment_id IS NOT NULL)) /* IV-21 */,
+  CONSTRAINT ck_stock_ledger_sign CHECK ((movement_type NOT IN ('STOCK_MOVEMENT_TYPE.RECEIPT','STOCK_MOVEMENT_TYPE.RETURN_RECEIPT','STOCK_MOVEMENT_TYPE.RETURN_INSPECT_IN','STOCK_MOVEMENT_TYPE.MOVE_IN','STOCK_MOVEMENT_TYPE.GRADE_IN') OR change_quantity > 0) AND (movement_type NOT IN ('STOCK_MOVEMENT_TYPE.SHIPMENT','STOCK_MOVEMENT_TYPE.RETURN_BACK','STOCK_MOVEMENT_TYPE.RETURN_INSPECT_OUT','STOCK_MOVEMENT_TYPE.MOVE_OUT','STOCK_MOVEMENT_TYPE.GRADE_OUT','STOCK_MOVEMENT_TYPE.LOST','STOCK_MOVEMENT_TYPE.DAMAGED','STOCK_MOVEMENT_TYPE.DISPOSAL','STOCK_MOVEMENT_TYPE.PARTNER_RETURN','STOCK_MOVEMENT_TYPE.LIQUIDATION') OR change_quantity < 0)) /* IV-22 */,
+  CONSTRAINT ck_stock_ledger_lot_receipt CHECK (movement_type <> 'STOCK_MOVEMENT_TYPE.RECEIPT' OR (lot_receipt_id = receipt_id AND lot_receipt_item_seq = receipt_item_seq)) /* IV-25 */
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='재고 원장';
+
+-- 재고 예약 (17칸)
+CREATE TABLE stock_reservation (
+  stock_reservation_id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '재고 예약ID: 예약 1건 = 물건 1개',
+  order_id                         BIGINT UNSIGNED NULL COMMENT '주문ID: (주문ID, 순번)으로 주문 상품. 예약 중인 예약은 주문 상품마다 1개(조건부 UK)',
+  order_item_seq                   INT UNSIGNED NULL COMMENT '주문 상품 순번: 위와 짝',
+  reservation_purpose_type         VARCHAR(71) NOT NULL COMMENT '예약 목적 구분: 주문, 재발송, 교환',
+  sku_id                           BIGINT UNSIGNED NOT NULL COMMENT 'SKU ID: 주문 상품 SKU. 교환이면 클레임 상품의 교환 SKU',
+  stock_location_id                BIGINT UNSIGNED NOT NULL COMMENT '예약 재고 보관 위치ID: (SKU, 위치, 등급)으로 잔고 줄. 판매 위치만',
+  grade_type                       VARCHAR(71) NOT NULL DEFAULT 'STOCK_GRADE.NORMAL' COMMENT '예약 재고 등급 구분: 항상 정상',
+  expires_at                       DATETIME(3) NULL COMMENT '예약 만료 일시: 주문 결제 만료를 따라가요(T1만 씀). 결제 완료 때 비워요. 재발송·교환은 비어 있어요',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'RESERVATION_STATUS.RESERVED' COMMENT '재고 예약 상태: 예약 중, 확정(출고 완료), 해제, 만료',
+  status_changed_at                DATETIME(3) NOT NULL COMMENT '예약 상태 변경 일시: 예약 이력 테이블이 없어서 마지막 변경 시각을 남겨요',
+  confirmed_shipment_id            BIGINT UNSIGNED NULL COMMENT '확정 출고ID: 확정되면 (출고ID, 순번)',
+  confirmed_shipment_item_seq      INT UNSIGNED NULL COMMENT '확정 출고 상품 순번: 위와 짝',
+  release_reason_type              VARCHAR(71) NULL COMMENT '예약 해제 사유 구분: 결제 실패, 결제 기한 만료, 주문 취소, 주문 상품 취소(판매자 품절 포함), 클레임 철회, 관리자 해제. 해제·만료면 필수',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 예약 시각',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (stock_reservation_id),
+  UNIQUE KEY uk_stock_reservation_1 ((CASE WHEN status = 'RESERVATION_STATUS.RESERVED' THEN order_id END), (CASE WHEN status = 'RESERVATION_STATUS.RESERVED' THEN order_item_seq END)) /* IV-34 예약 중은 주문 상품마다 1개 */,
+  KEY ix_stock_reservation_1 (status, expires_at),
+  KEY ix_stock_reservation_2 (order_id, order_item_seq),
+  CONSTRAINT ck_stock_reservation_reservation_purpose_type_grp CHECK (reservation_purpose_type IS NULL OR LEFT(reservation_purpose_type, 25) = 'RESERVATION_PURPOSE_TYPE.'),
+  CONSTRAINT ck_stock_reservation_grade_type_grp CHECK (grade_type IS NULL OR LEFT(grade_type, 12) = 'STOCK_GRADE.'),
+  CONSTRAINT ck_stock_reservation_status_grp CHECK (status IS NULL OR LEFT(status, 19) = 'RESERVATION_STATUS.'),
+  CONSTRAINT ck_stock_reservation_release_reason_type_grp CHECK (release_reason_type IS NULL OR LEFT(release_reason_type, 32) = 'RESERVATION_RELEASE_REASON_TYPE.'),
+  CONSTRAINT ck_stock_reservation_grade CHECK (grade_type = 'STOCK_GRADE.NORMAL') /* IV-36 */,
+  CONSTRAINT ck_stock_reservation_release CHECK ((status IN ('RESERVATION_STATUS.RELEASED','RESERVATION_STATUS.EXPIRED')) = (release_reason_type IS NOT NULL)) /* IV-43 */,
+  CONSTRAINT ck_stock_reservation_confirmed CHECK ((status = 'RESERVATION_STATUS.CONFIRMED') = (confirmed_shipment_id IS NOT NULL AND confirmed_shipment_item_seq IS NOT NULL)) /* IV-44 */,
+  CONSTRAINT ck_stock_reservation_purpose_expiry CHECK (reservation_purpose_type = 'RESERVATION_PURPOSE_TYPE.ORDER' OR expires_at IS NULL) /* IV-160 */
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='재고 예약';
+
+-- 완제품 발주 (13칸)
+CREATE TABLE purchase_order (
+  purchase_order_id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '완제품 발주ID: 발주서 1장. (발주ID, 거래처ID)도 UK',
+  purchase_order_no                VARCHAR(30) NOT NULL COMMENT '완제품 발주번호: PO-2612-0001',
+  supplier_partner_id              BIGINT UNSIGNED NOT NULL COMMENT '공급 거래처ID: 거래 중인 거래처만 확정',
+  receive_location_id              BIGINT UNSIGNED NOT NULL COMMENT '입고 예정 위치ID: 보통 출고 창고',
+  ordered_date                     DATE NOT NULL COMMENT '발주 일자: 발주서를 보낸 날',
+  confirmed_at                     DATETIME(3) NULL COMMENT '발주 확정 일시: 거래처가 수량·날짜를 확인한 때',
+  close_reason                     VARCHAR(300) NULL COMMENT '발주 마감 사유: 덜 들어온 잔량을 더 받지 않을 때',
+  purchase_order_memo              VARCHAR(1000) NULL COMMENT '발주 비고: 참고',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'PURCHASE_ORDER_STATUS.DRAFT' COMMENT '완제품 발주 상태: 작성 중, 발주 확정, 부분 입고, 입고 완료, 발주 마감, 발주 취소(부분·완료는 T16이 자동)',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (purchase_order_id),
+  UNIQUE KEY uk_purchase_order_1 (purchase_order_no),
+  UNIQUE KEY uk_purchase_order_2 (purchase_order_id, supplier_partner_id) /* 입고 복합 FK 대상 */,
+  CONSTRAINT ck_purchase_order_status_grp CHECK (status IS NULL OR LEFT(status, 22) = 'PURCHASE_ORDER_STATUS.'),
+  CONSTRAINT ck_purchase_order_confirmed CHECK (status IN ('PURCHASE_ORDER_STATUS.DRAFT','PURCHASE_ORDER_STATUS.CANCELED') OR confirmed_at IS NOT NULL) /* IV-51 */,
+  CONSTRAINT ck_purchase_order_closed CHECK (status <> 'PURCHASE_ORDER_STATUS.CLOSED' OR close_reason IS NOT NULL) /* IV-51 */
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='완제품 발주';
+
+-- 완제품 발주 품목 (13칸)
+CREATE TABLE purchase_order_item (
+  purchase_order_id                BIGINT UNSIGNED NOT NULL COMMENT '완제품 발주ID: 어느 발주서인지. (발주ID, 순번, SKU)도 UK',
+  purchase_order_item_seq          INT UNSIGNED NOT NULL COMMENT '발주 품목 순번: 발주마다 1부터',
+  sku_id                           BIGINT UNSIGNED NOT NULL COMMENT 'SKU ID: 한 발주에 같은 SKU는 한 번',
+  order_quantity                   INT NOT NULL COMMENT '발주 수량: 1 이상',
+  received_quantity                INT NOT NULL DEFAULT 0 COMMENT '입고 누계 수량: 입고 확정 때 T16만 더해요. 발주 수량 이하(초과 입고 거부)',
+  order_unit_price                 BIGINT NOT NULL COMMENT '발주 단가: 약정 1개당 가격(대금 대조 근거)',
+  expected_receipt_date            DATE NOT NULL COMMENT '입고 예정 일자: 들어올 날',
+  expected_date_change_reason      VARCHAR(300) NULL COMMENT '입고 예정 일자 변경 사유: 날짜가 바뀌면 필수',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'PURCHASE_ORDER_ITEM_STATUS.WAITING' COMMENT '발주 품목 상태: 입고 대기, 부분 입고, 입고 완료, 마감',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (purchase_order_id, purchase_order_item_seq),
+  UNIQUE KEY uk_purchase_order_item_1 (purchase_order_id, sku_id) /* IV-54 */,
+  UNIQUE KEY uk_purchase_order_item_2 (purchase_order_id, purchase_order_item_seq, sku_id) /* 입고 품목 복합 FK 대상 */,
+  CONSTRAINT ck_purchase_order_item_status_grp CHECK (status IS NULL OR LEFT(status, 27) = 'PURCHASE_ORDER_ITEM_STATUS.'),
+  CONSTRAINT ck_purchase_order_item_qty CHECK (order_quantity >= 1) /* IV-54 */,
+  CONSTRAINT ck_purchase_order_item_received CHECK (received_quantity >= 0 AND received_quantity <= order_quantity) /* IV-55 초과 입고 거부 */,
+  CONSTRAINT ck_purchase_order_item_price CHECK (order_unit_price >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='완제품 발주 품목';
+
+-- 입고 (16칸)
+CREATE TABLE receipt (
+  receipt_id                       BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '입고ID: 도착한 입고 1건. (입고ID, 발주ID)도 UK',
+  receipt_no                       VARCHAR(30) NOT NULL COMMENT '입고번호: 창고 번호',
+  receipt_type                     VARCHAR(71) NOT NULL COMMENT '입고 구분: 발주 입고, 기초 재고, 기타 입고',
+  purchase_order_id                BIGINT UNSIGNED NULL COMMENT '완제품 발주ID: 발주 입고면 필수',
+  supplier_partner_id              BIGINT UNSIGNED NULL COMMENT '공급 거래처ID: (발주ID, 거래처ID) 복합 FK로 발주 거래처와 같아야 해요',
+  receive_location_id              BIGINT UNSIGNED NOT NULL COMMENT '입고 위치ID: 넣은 위치. 불량도 여기에 불량 등급으로',
+  supplier_invoice_no              VARCHAR(50) NULL COMMENT '거래명세서 번호: 대금 지급 때 대조',
+  arrived_at                       DATETIME(3) NOT NULL COMMENT '입고 도착 일시: 창고 도착',
+  confirmed_at                     DATETIME(3) NULL COMMENT '입고 확정 일시: 검수 끝. 이때 원장이 남아 재고가 늘어요',
+  inspected_by_id                  BIGINT UNSIGNED NULL COMMENT '입고 검수자ID: 확정이면 필수',
+  receipt_memo                     VARCHAR(1000) NULL COMMENT '입고 비고: "상자 2개 외관 파손"',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'RECEIPT_STATUS.INSPECTING' COMMENT '입고 상태: 검수 중, 입고 확정, 입고 취소. 확정 뒤 수정 금지(T16)',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (receipt_id),
+  UNIQUE KEY uk_receipt_1 (receipt_no),
+  UNIQUE KEY uk_receipt_2 (receipt_id, purchase_order_id) /* 입고 품목 복합 FK 대상 */,
+  CONSTRAINT ck_receipt_receipt_type_grp CHECK (receipt_type IS NULL OR LEFT(receipt_type, 13) = 'RECEIPT_TYPE.'),
+  CONSTRAINT ck_receipt_status_grp CHECK (status IS NULL OR LEFT(status, 15) = 'RECEIPT_STATUS.'),
+  CONSTRAINT ck_receipt_po CHECK ((receipt_type = 'RECEIPT_TYPE.PURCHASE') = (purchase_order_id IS NOT NULL)) /* IV-61 */,
+  CONSTRAINT ck_receipt_confirmed CHECK (status <> 'RECEIPT_STATUS.CONFIRMED' OR (confirmed_at IS NOT NULL AND inspected_by_id IS NOT NULL AND arrived_at <= confirmed_at)) /* IV-63 */
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='입고';
+
+-- 입고 품목 (12칸)
+CREATE TABLE receipt_item (
+  receipt_id                       BIGINT UNSIGNED NOT NULL COMMENT '입고ID: 어느 입고인지',
+  receipt_item_seq                 INT UNSIGNED NOT NULL COMMENT '입고 품목 순번: 원장의 로트가 (입고ID, 이 칸)을 가리켜요',
+  purchase_order_id                BIGINT UNSIGNED NULL COMMENT '완제품 발주ID: 입고의 발주와 같은 발주',
+  purchase_order_item_seq          INT UNSIGNED NULL COMMENT '발주 품목 순번: (발주ID, 순번, SKU)로 발주 품목',
+  sku_id                           BIGINT UNSIGNED NOT NULL COMMENT 'SKU ID: 발주 품목의 SKU와 같아야 해요',
+  received_quantity                INT NOT NULL COMMENT '입고 수량: 1 이상',
+  normal_quantity                  INT NOT NULL COMMENT '입고 정상 수량: 정상 등급으로',
+  defect_quantity                  INT NOT NULL DEFAULT 0 COMMENT '입고 불량 수량: 불량 등급으로. 처분은 재고 조정(폐기·협력사 반품). 정상 + 불량 = 입고',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (receipt_id, receipt_item_seq),
+  CONSTRAINT ck_receipt_item_qty CHECK (received_quantity >= 1 AND normal_quantity >= 0 AND defect_quantity >= 0 AND normal_quantity + defect_quantity = received_quantity) /* IV-66 */,
+  CONSTRAINT ck_receipt_item_po_pair CHECK ((purchase_order_id IS NULL) = (purchase_order_item_seq IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='입고 품목';
+
+-- 출고 (20칸)
+CREATE TABLE shipment (
+  shipment_id                      BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '출고ID: 상자 1개. (출고ID, 주문ID)도 UK. 배송과 1:1',
+  shipment_no                      VARCHAR(30) NOT NULL COMMENT '출고번호: 포장 라벨',
+  order_id                         BIGINT UNSIGNED NOT NULL COMMENT '주문ID: 상자에 주문 하나만(합포장 금지)',
+  shipment_type                    VARCHAR(71) NOT NULL COMMENT '출고 구분: 일반, 재발송, 교환, 반품 반송. 주문 상품 상태 연쇄는 일반만',
+  return_back_reason_type          VARCHAR(71) NULL COMMENT '반송 사유 구분: 반품 반송이면 필수: 거절 또는 철회',
+  original_shipment_id             BIGINT UNSIGNED NULL COMMENT '원래 출고ID: 일반이 아니면 필수(같은 주문)',
+  ship_from_location_id            BIGINT UNSIGNED NOT NULL COMMENT '출고 위치ID: 출고 가능 위치만. 반품 반송은 반품 센터',
+  box_size_type                    VARCHAR(71) NULL COMMENT '상자 규격 구분: 극소, 소, 중, 대. 택배 접수 크기',
+  instruction_round_type           VARCHAR(71) NULL COMMENT '출고 지시 회차 구분: 오전, 오후. 피킹 목록을 한 번에 출력',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'SHIPMENT_STATUS.INSTRUCTED' COMMENT '출고 상태: 출고 지시, 피킹 중, 포장 완료, 출고 완료, 출고 취소. "출고 보류" 메모가 열린 주문은 지시 불가',
+  packed_at                        DATETIME(3) NULL COMMENT '포장 완료 일시: 상자를 봉한 때',
+  packing_photo_url                VARCHAR(1000) NULL COMMENT '포장 사진 파일 주소: 봉하기 직전 사진. 반품 때 원래 하자인지 증명(검증 필요). 포장 완료 이후 필수, 비공개',
+  packing_photo_delete_due_date    DATE NULL COMMENT '포장 사진 파기 예정 일자: 출고일 + 4개월. 분쟁 중이면 미뤄요',
+  shipped_at                       DATETIME(3) NULL COMMENT '출고 일시: 택배 집하 = 배송의 집하 일시(한 곳에서만 씀). 이때 예약 확정 + 원장 출고',
+  canceled_at                      DATETIME(3) NULL COMMENT '출고 취소 일시: 출고 완료 전에만',
+  cancel_reason                    VARCHAR(300) NULL COMMENT '출고 취소 사유: 취소면 필수',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 출고 지시 일시 역할',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (shipment_id),
+  UNIQUE KEY uk_shipment_1 (shipment_no),
+  UNIQUE KEY uk_shipment_2 (shipment_id, order_id) /* 출고 상품 복합 FK 대상(합포장 금지) */,
+  KEY ix_shipment_1 (order_id),
+  KEY ix_shipment_2 (status),
+  CONSTRAINT ck_shipment_shipment_type_grp CHECK (shipment_type IS NULL OR LEFT(shipment_type, 14) = 'DELIVERY_TYPE.'),
+  CONSTRAINT ck_shipment_return_back_reason_type_grp CHECK (return_back_reason_type IS NULL OR LEFT(return_back_reason_type, 24) = 'RETURN_BACK_REASON_TYPE.'),
+  CONSTRAINT ck_shipment_box_size_type_grp CHECK (box_size_type IS NULL OR LEFT(box_size_type, 14) = 'BOX_SIZE_TYPE.'),
+  CONSTRAINT ck_shipment_instruction_round_type_grp CHECK (instruction_round_type IS NULL OR LEFT(instruction_round_type, 23) = 'INSTRUCTION_ROUND_TYPE.'),
+  CONSTRAINT ck_shipment_status_grp CHECK (status IS NULL OR LEFT(status, 16) = 'SHIPMENT_STATUS.'),
+  CONSTRAINT ck_shipment_original CHECK ((shipment_type = 'DELIVERY_TYPE.NORMAL') = (original_shipment_id IS NULL)) /* IV-69 */,
+  CONSTRAINT ck_shipment_back_reason CHECK ((shipment_type = 'DELIVERY_TYPE.RETURN_BOUNCE') = (return_back_reason_type IS NOT NULL)),
+  CONSTRAINT ck_shipment_photo CHECK (status NOT IN ('SHIPMENT_STATUS.PACKED','SHIPMENT_STATUS.SHIPPED') OR (packed_at IS NOT NULL AND packing_photo_url IS NOT NULL)) /* IV-76 */,
+  CONSTRAINT ck_shipment_time_order CHECK ((packed_at IS NULL OR packed_at >= created_at) AND (shipped_at IS NULL OR (packed_at IS NOT NULL AND shipped_at >= packed_at))) /* IV-77 */,
+  CONSTRAINT ck_shipment_shipped CHECK ((status = 'SHIPMENT_STATUS.SHIPPED') = (shipped_at IS NOT NULL)) /* IV-78 출고 일시 = 집하 */,
+  CONSTRAINT ck_shipment_canceled CHECK (status <> 'SHIPMENT_STATUS.CANCELED' OR (canceled_at IS NOT NULL AND cancel_reason IS NOT NULL AND shipped_at IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='출고';
+
+-- 출고 상품 (20칸)
+CREATE TABLE shipment_item (
+  shipment_id                      BIGINT UNSIGNED NOT NULL COMMENT '출고ID: 어느 상자인지',
+  shipment_item_seq                INT UNSIGNED NOT NULL COMMENT '출고 상품 순번: 상자마다 1부터',
+  order_id                         BIGINT UNSIGNED NOT NULL COMMENT '주문ID: (출고ID, 주문ID) 복합 FK로 합포장 금지',
+  order_item_seq                   INT UNSIGNED NOT NULL COMMENT '주문 상품 순번: 출고 대기·출고됨은 주문 상품마다 1개(조건부 UK)',
+  shipped_sku_id                   BIGINT UNSIGNED NOT NULL COMMENT '실제 출고 SKU ID: 바코드로 스캔한 SKU. 기준 SKU와 다르면 출고 완료 불가(오배송 차단)',
+  stock_reservation_id             BIGINT UNSIGNED NULL COMMENT '재고 예약ID: 확정할 예약. 반품 반송이면 비어 있어요',
+  claim_id                         BIGINT UNSIGNED NULL COMMENT '클레임ID: 교환 출고면 필수. 기준 SKU = 교환 SKU',
+  claim_item_seq                   INT UNSIGNED NULL COMMENT '클레임 상품 순번: 위와 짝',
+  return_target_receipt_id         BIGINT UNSIGNED NULL COMMENT '반송 대상 반품 입고ID: 반품 반송이면 필수',
+  return_target_receipt_item_seq   INT UNSIGNED NULL COMMENT '반송 대상 반품 입고 품목 순번: 위와 짝',
+  pick_location_id                 BIGINT UNSIGNED NOT NULL COMMENT '피킹 위치ID: 예약 위치와 같아야 해요',
+  picked_at                        DATETIME(3) NULL COMMENT '피킹 일시: 포장 완료 전 필수',
+  picked_by_id                     BIGINT UNSIGNED NULL COMMENT '피킹 작업자ID: 관리자 FK',
+  pick_confirm_type                VARCHAR(71) NULL COMMENT '피킹 확인 방식 구분: 바코드 스캔 또는 수동 입력',
+  manual_pick_reason               VARCHAR(300) NULL COMMENT '수동 입력 사유: 수동이면 필수',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'SHIPMENT_ITEM_STATUS.WAITING' COMMENT '출고 상품 상태: 출고 대기, 출고됨, 분실, 파손, 회수 중, 회수됨, 반송됨, 출고 취소. 분실·파손 근거는 관리자 메모',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (shipment_id, shipment_item_seq),
+  UNIQUE KEY uk_shipment_item_1 ((CASE WHEN status IN ('SHIPMENT_ITEM_STATUS.WAITING','SHIPMENT_ITEM_STATUS.SHIPPED') THEN order_id END), (CASE WHEN status IN ('SHIPMENT_ITEM_STATUS.WAITING','SHIPMENT_ITEM_STATUS.SHIPPED') THEN order_item_seq END)) /* IV-83 같은 물건 두 번 발송 금지 */,
+  KEY ix_shipment_item_1 (order_id, order_item_seq),
+  CONSTRAINT ck_shipment_item_pick_confirm_type_grp CHECK (pick_confirm_type IS NULL OR LEFT(pick_confirm_type, 18) = 'PICK_CONFIRM_TYPE.'),
+  CONSTRAINT ck_shipment_item_status_grp CHECK (status IS NULL OR LEFT(status, 21) = 'SHIPMENT_ITEM_STATUS.'),
+  CONSTRAINT ck_shipment_item_manual CHECK (pick_confirm_type <> 'PICK_CONFIRM_TYPE.MANUAL' OR manual_pick_reason IS NOT NULL) /* IV-85 */,
+  CONSTRAINT ck_shipment_item_claim_pair CHECK ((claim_id IS NULL) = (claim_item_seq IS NULL) AND (return_target_receipt_id IS NULL) = (return_target_receipt_item_seq IS NULL)),
+  CONSTRAINT ck_shipment_item_picked CHECK (pick_confirm_type IS NULL OR (picked_at IS NOT NULL AND picked_by_id IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='출고 상품';
+
+-- 반품 입고 (12칸)
+CREATE TABLE return_receipt (
+  return_receipt_id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '반품 입고ID: 반품 상자 1개를 받은 기록',
+  return_receipt_no                VARCHAR(30) NOT NULL COMMENT '반품 입고번호: 반품 센터 번호',
+  return_shipment_id               BIGINT UNSIGNED NOT NULL COMMENT '회수ID: 회수 1 = 반품 입고 1. 회수가 "도착"이어야 만들어요',
+  receive_location_id              BIGINT UNSIGNED NOT NULL COMMENT '반품 입고 위치ID: 반품 센터',
+  inspection_due_at                DATETIME(3) NOT NULL COMMENT '반품 검수 기한 일시: 도착 + 1영업일(설정값). 환급 기한(3영업일)을 지키기 위한 내부 기한',
+  inspected_at                     DATETIME(3) NULL COMMENT '반품 검수 완료 일시: 모든 품목 등급을 정한 때',
+  return_receipt_memo              VARCHAR(1000) NULL COMMENT '반품 입고 비고: "다른 상품 1개 함께 옴"',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'RETURN_RECEIPT_STATUS.WAITING' COMMENT '반품 입고 상태: 검수 대기, 검수 중, 등급 처리 완료, 취소',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 도착 확인 일시 역할(검수 대기 +1 원장이 이때 남아요)',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (return_receipt_id),
+  UNIQUE KEY uk_return_receipt_1 (return_receipt_no),
+  UNIQUE KEY uk_return_receipt_2 (return_shipment_id) /* IV-91 회수 1 = 반품 입고 1 */,
+  CONSTRAINT ck_return_receipt_status_grp CHECK (status IS NULL OR LEFT(status, 22) = 'RETURN_RECEIPT_STATUS.'),
+  CONSTRAINT ck_return_receipt_due CHECK (inspection_due_at > created_at) /* IV-94 */,
+  CONSTRAINT ck_return_receipt_graded CHECK (status <> 'RETURN_RECEIPT_STATUS.GRADED' OR inspected_at IS NOT NULL) /* IV-96 */
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='반품 입고';
+
+-- 반품 입고 품목 (15칸)
+CREATE TABLE return_receipt_item (
+  return_receipt_id                BIGINT UNSIGNED NOT NULL COMMENT '반품 입고ID: 어느 반품 입고인지',
+  return_receipt_item_seq          INT UNSIGNED NOT NULL COMMENT '반품 입고 품목 순번: 1부터. 클레임 상품이 (반품 입고ID, 이 칸)을 가리켜요',
+  original_shipment_id             BIGINT UNSIGNED NULL COMMENT '원래 출고ID: 이 물건이 나갔던 출고 상품. 로트를 이어받아요',
+  original_shipment_item_seq       INT UNSIGNED NULL COMMENT '원래 출고 상품 순번: 위와 짝',
+  received_sku_id                  BIGINT UNSIGNED NOT NULL COMMENT '실제 도착 SKU ID: 보낸 SKU와 다르면 "다른 상품 도착"',
+  inspection_result_type           VARCHAR(71) NULL COMMENT '반품 검수 결과 구분: 재판매 가능, 판매자 하자, 고객 책임 훼손, 다른 상품 도착, 우리 상품 아님',
+  inspection_memo                  VARCHAR(1000) NULL COMMENT '반품 검수 메모: "목 뒤 택 절단". 판매자 하자·고객 훼손이면 필수(발견 사항 테이블 대신). 사진은 클레임 첨부의 검수 사진',
+  inspected_by_id                  BIGINT UNSIGNED NULL COMMENT '반품 검수자ID: 등급 처리 완료면 필수',
+  after_grade_type                 VARCHAR(71) NULL COMMENT '검수 후 재고 등급 구분: 재판매 → 정상, 판매자 하자 → 불량, 고객 훼손·다른 상품 → 보류, 우리 상품 아님 → 없음',
+  graded_at                        DATETIME(3) NULL COMMENT '등급 처리 일시: 원장에 검수 빼기·더하기가 남는 때',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'RETURN_RECEIPT_ITEM_STATUS.WAITING' COMMENT '반품 입고 품목 상태: 검수 대기, 등급 처리 완료, 고객 반송, 재고 아님',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (return_receipt_id, return_receipt_item_seq),
+  CONSTRAINT ck_return_receipt_item_inspection_result_type_grp CHECK (inspection_result_type IS NULL OR LEFT(inspection_result_type, 23) = 'INSPECTION_RESULT_TYPE.'),
+  CONSTRAINT ck_return_receipt_item_after_grade_type_grp CHECK (after_grade_type IS NULL OR LEFT(after_grade_type, 12) = 'STOCK_GRADE.'),
+  CONSTRAINT ck_return_receipt_item_status_grp CHECK (status IS NULL OR LEFT(status, 27) = 'RETURN_RECEIPT_ITEM_STATUS.'),
+  CONSTRAINT ck_return_receipt_item_memo CHECK (inspection_result_type NOT IN ('INSPECTION_RESULT_TYPE.SELLER_DEFECT','INSPECTION_RESULT_TYPE.CUSTOMER_DAMAGE') OR inspection_memo IS NOT NULL) /* IV-99 */,
+  CONSTRAINT ck_return_receipt_item_grade CHECK (inspection_result_type IS NULL OR (inspection_result_type = 'INSPECTION_RESULT_TYPE.RESELLABLE' AND after_grade_type = 'STOCK_GRADE.NORMAL') OR (inspection_result_type = 'INSPECTION_RESULT_TYPE.SELLER_DEFECT' AND after_grade_type = 'STOCK_GRADE.DEFECT') OR (inspection_result_type IN ('INSPECTION_RESULT_TYPE.CUSTOMER_DAMAGE','INSPECTION_RESULT_TYPE.WRONG_ITEM') AND after_grade_type = 'STOCK_GRADE.HOLD') OR (inspection_result_type = 'INSPECTION_RESULT_TYPE.NOT_OURS' AND after_grade_type IS NULL)) /* IV-100 */,
+  CONSTRAINT ck_return_receipt_item_graded CHECK (status <> 'RETURN_RECEIPT_ITEM_STATUS.GRADED' OR (graded_at IS NOT NULL AND inspected_by_id IS NOT NULL AND inspection_result_type IS NOT NULL)) /* IV-101 */,
+  CONSTRAINT ck_return_receipt_item_original_pair CHECK ((original_shipment_id IS NULL) = (original_shipment_item_seq IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='반품 입고 품목';
+
+-- 재고 조정 (14칸)
+CREATE TABLE stock_adjustment (
+  stock_adjustment_id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '재고 조정ID: 전표 1장. (조정ID, 조정 구분)도 UK',
+  adjustment_no                    VARCHAR(30) NOT NULL COMMENT '재고 조정번호: 창고 번호',
+  adjustment_type                  VARCHAR(71) NOT NULL COMMENT '재고 조정 구분: 위치 이동, 등급 변경, 분실, 파손, 폐기, 협력사 반품, 재고 처분, 실사 차이',
+  from_location_id                 BIGINT UNSIGNED NOT NULL COMMENT '출발 위치ID: 이동 출발지이자 조정이 일어난 위치',
+  to_location_id                   BIGINT UNSIGNED NULL COMMENT '도착 위치ID: 위치 이동이면 필수, 출발과 달라요. 한 번에 옮겨요(이동 중 단계 없음)',
+  partner_id                       BIGINT UNSIGNED NULL COMMENT '협력사 거래처ID: 협력사 반품이면 필수',
+  adjustment_reason                VARCHAR(500) NOT NULL COMMENT '재고 조정 사유: 필수. 실사 차이는 오프라인 실사 결과를 적어요',
+  approved_by_id                   BIGINT UNSIGNED NULL COMMENT '조정 승인자ID: 위치 이동·등급 변경 말고는 필수. 생성자와 다른 사람',
+  approved_at                      DATETIME(3) NULL COMMENT '조정 승인 일시: 승인 전에는 원장이 남지 않아요',
+  status                           VARCHAR(71) NOT NULL DEFAULT 'STOCK_ADJUSTMENT_STATUS.DRAFT' COMMENT '재고 조정 상태: 작성 중, 승인 대기, 완료, 취소. 완료 뒤에는 반대 조정으로',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (stock_adjustment_id),
+  UNIQUE KEY uk_stock_adjustment_1 (adjustment_no),
+  UNIQUE KEY uk_stock_adjustment_2 (stock_adjustment_id, adjustment_type) /* 조정 품목 복합 FK 대상 */,
+  CONSTRAINT ck_stock_adjustment_adjustment_type_grp CHECK (adjustment_type IS NULL OR LEFT(adjustment_type, 22) = 'STOCK_ADJUSTMENT_TYPE.'),
+  CONSTRAINT ck_stock_adjustment_status_grp CHECK (status IS NULL OR LEFT(status, 24) = 'STOCK_ADJUSTMENT_STATUS.'),
+  CONSTRAINT ck_stock_adjustment_move CHECK ((adjustment_type = 'STOCK_ADJUSTMENT_TYPE.MOVE' AND to_location_id IS NOT NULL AND to_location_id <> from_location_id) OR (adjustment_type <> 'STOCK_ADJUSTMENT_TYPE.MOVE' AND to_location_id IS NULL)) /* IV-104 */,
+  CONSTRAINT ck_stock_adjustment_approve CHECK (adjustment_type IN ('STOCK_ADJUSTMENT_TYPE.MOVE','STOCK_ADJUSTMENT_TYPE.GRADE_CHANGE') OR status IN ('STOCK_ADJUSTMENT_STATUS.DRAFT','STOCK_ADJUSTMENT_STATUS.PENDING_APPROVAL','STOCK_ADJUSTMENT_STATUS.CANCELED') OR (approved_by_id IS NOT NULL AND approved_at IS NOT NULL)) /* IV-106 */,
+  CONSTRAINT ck_stock_adjustment_self_approve CHECK (approved_by_id IS NULL OR created_by <> CONCAT('ADMIN:', approved_by_id)) /* IV-107 승인자 ≠ 생성자 */,
+  CONSTRAINT ck_stock_adjustment_partner CHECK ((adjustment_type = 'STOCK_ADJUSTMENT_TYPE.PARTNER_RETURN') = (partner_id IS NOT NULL)) /* IV-183 */
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='재고 조정';
+
+-- 재고 조정 품목 (13칸)
+CREATE TABLE stock_adjustment_item (
+  stock_adjustment_id              BIGINT UNSIGNED NOT NULL COMMENT '재고 조정ID: 어느 전표인지',
+  adjustment_item_seq              INT UNSIGNED NOT NULL COMMENT '조정 품목 순번: 1부터',
+  adjustment_type                  VARCHAR(71) NOT NULL COMMENT '재고 조정 구분: 조정에서 복사. (조정ID, 구분) 복합 FK로 구분별 CHECK',
+  sku_id                           BIGINT UNSIGNED NOT NULL COMMENT 'SKU ID: 같은 조정에 (SKU, 조정 전 등급) 한 번',
+  from_grade_type                  VARCHAR(71) NOT NULL COMMENT '조정 전 재고 등급 구분: 원래 등급',
+  to_grade_type                    VARCHAR(71) NULL COMMENT '조정 후 재고 등급 구분: 등급 변경이면 필수·다름, 이동이면 같음, 분실 등은 비어 있음',
+  adjust_quantity                  INT NOT NULL COMMENT '조정 수량: 실사 차이만 ±, 나머지 1 이상',
+  source_return_receipt_id         BIGINT UNSIGNED NULL COMMENT '원인 반품 입고ID: 반품 물건을 폐기·협력사 반품하거나 보류에서 꺼낼 때 필수(남의 물건을 정상 재고로 바꾸지 못하게)',
+  source_return_receipt_item_seq   INT UNSIGNED NULL COMMENT '원인 반품 입고 품목 순번: 위와 짝',
+  created_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '생성일시: 데이터가 처음 생성된 시간',
+  created_by                       VARCHAR(50) NOT NULL COMMENT '생성자: 데이터를 생성한 사용자',
+  updated_at                       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시: 마지막으로 수정된 시간',
+  updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
+  PRIMARY KEY (stock_adjustment_id, adjustment_item_seq),
+  UNIQUE KEY uk_stock_adjustment_item_1 (stock_adjustment_id, sku_id, from_grade_type) /* IV-115 */,
+  CONSTRAINT ck_stock_adjustment_item_adjustment_type_grp CHECK (adjustment_type IS NULL OR LEFT(adjustment_type, 22) = 'STOCK_ADJUSTMENT_TYPE.'),
+  CONSTRAINT ck_stock_adjustment_item_from_grade_type_grp CHECK (from_grade_type IS NULL OR LEFT(from_grade_type, 12) = 'STOCK_GRADE.'),
+  CONSTRAINT ck_stock_adjustment_item_to_grade_type_grp CHECK (to_grade_type IS NULL OR LEFT(to_grade_type, 12) = 'STOCK_GRADE.'),
+  CONSTRAINT ck_stock_adjustment_item_to_grade CHECK ((adjustment_type = 'STOCK_ADJUSTMENT_TYPE.GRADE_CHANGE' AND to_grade_type IS NOT NULL AND to_grade_type <> from_grade_type) OR (adjustment_type = 'STOCK_ADJUSTMENT_TYPE.MOVE' AND to_grade_type = from_grade_type) OR (adjustment_type NOT IN ('STOCK_ADJUSTMENT_TYPE.GRADE_CHANGE','STOCK_ADJUSTMENT_TYPE.MOVE') AND to_grade_type IS NULL)) /* IV-113 */,
+  CONSTRAINT ck_stock_adjustment_item_qty CHECK ((adjustment_type = 'STOCK_ADJUSTMENT_TYPE.STOCKTAKE_DIFF' AND adjust_quantity <> 0) OR (adjustment_type <> 'STOCK_ADJUSTMENT_TYPE.STOCKTAKE_DIFF' AND adjust_quantity >= 1)) /* IV-114 */,
+  CONSTRAINT ck_stock_adjustment_item_hold_source CHECK (from_grade_type <> 'STOCK_GRADE.HOLD' OR source_return_receipt_id IS NOT NULL) /* IV-184 */,
+  CONSTRAINT ck_stock_adjustment_item_source_pair CHECK ((source_return_receipt_id IS NULL) = (source_return_receipt_item_seq IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='재고 조정 품목';

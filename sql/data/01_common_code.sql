@@ -1,5 +1,5 @@
 -- =====================================================================
--- 01_common_code.sql : 공통 코드 그룹 159개 · 코드 723개 (축소 설계)
+-- 01_common_code.sql : 공통 코드 그룹 159개 · 코드 724개 (축소 설계)
 -- 이 파일은 sql/gen/generate.js가 sql/gen/spec 의 groups에서 만듭니다.
 -- 실행 순서: ddl 00 → 01~11 → 90 → 91 → 이 파일
 -- =====================================================================
@@ -207,6 +207,7 @@ VALUES
 ('TERMS_TYPE.MARKETING','TERMS_TYPE','MARKETING','마케팅 수신',NULL,NULL,40,NULL,@by,@by),
 ('TERMS_TYPE.PURCHASE','TERMS_TYPE','PURCHASE','구매 조건',NULL,NULL,50,NULL,@by,@by),
 ('TERMS_TYPE.AGENT','TERMS_TYPE','AGENT','에이전트 이용 약관',NULL,NULL,60,NULL,@by,@by),
+('TERMS_TYPE.ADMIN_PLEDGE','TERMS_TYPE','ADMIN_PLEDGE','관리자 보안 서약',NULL,NULL,70,NULL,@by,@by),
 ('TERMS_STATUS.DRAFT','TERMS_STATUS','DRAFT','작성 중',NULL,NULL,10,NULL,@by,@by),
 ('TERMS_STATUS.FINAL','TERMS_STATUS','FINAL','확정',NULL,NULL,20,NULL,@by,@by),
 ('CONSENT_ACTION_TYPE.AGREE','CONSENT_ACTION_TYPE','AGREE','동의',NULL,NULL,10,NULL,@by,@by),

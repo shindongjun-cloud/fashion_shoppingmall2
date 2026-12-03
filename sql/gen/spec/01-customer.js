@@ -11,7 +11,7 @@ const groups = {
   LOGIN_METHOD_STATUS: G('로그인 수단 상태', 'CUSTOMER', 'ACTIVE:사용, LOCKED:잠금'),
   SESSION_TYPE: G('세션 구분', 'CUSTOMER', 'LOGIN:로그인, GUEST_CHECKOUT:비회원 결제, GUEST_LOOKUP:비회원 조회'),
   SESSION_STATUS: G('세션 상태', 'CUSTOMER', 'ACTIVE:사용, ENDED:종료, REVOKED:강제 종료'),
-  TERMS_TYPE: G('약관 구분', 'CUSTOMER', 'SERVICE:이용약관, PRIVACY:개인정보 수집·이용, GUEST_PRIVACY:비회원 개인정보, MARKETING:마케팅 수신, PURCHASE:구매 조건, AGENT:에이전트 이용 약관'),
+  TERMS_TYPE: G('약관 구분', 'CUSTOMER', 'SERVICE:이용약관, PRIVACY:개인정보 수집·이용, GUEST_PRIVACY:비회원 개인정보, MARKETING:마케팅 수신, PURCHASE:구매 조건, AGENT:에이전트 이용 약관, ADMIN_PLEDGE:관리자 보안 서약'),
   TERMS_STATUS: G('약관 상태', 'CUSTOMER', 'DRAFT:작성 중, FINAL:확정'),
   CONSENT_ACTION_TYPE: G('동의 행위 구분', 'CUSTOMER', 'AGREE:동의, WITHDRAW:철회'),
   VERIFICATION_PURPOSE_TYPE: G('이메일 인증 목적 구분', 'CUSTOMER', 'SIGNUP:가입, PASSWORD_RESET:비밀번호 재설정, EMAIL_CHANGE:이메일 변경'),

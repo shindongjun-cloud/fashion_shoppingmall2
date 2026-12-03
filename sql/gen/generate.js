@@ -131,7 +131,7 @@ for (const [f, list] of Object.entries(out)) {
   fs.writeFileSync(path.join(ROOT, 'ddl', f + '.sql'), head + list.map(x => x.ddl).join('\n'));
 }
 fs.writeFileSync(path.join(ROOT, 'ddl', '90_foreign_keys.sql'),
-  `-- =====================================================================\n-- 90_foreign_keys.sql : 모든 FK (테이블을 다 만든 뒤 겁니다. 도메인끼리 서로 가리키기 때문)\n-- 이 파일은 sql/gen/generate.js가 만듭니다.\n-- =====================================================================\n` + fkLines.join('\n') + '\n');
+  `-- =====================================================================\n-- 90_foreign_keys.sql : 모든 FK (테이블을 다 만든 뒤 겁니다. 도메인끼리 서로 가리키기 때문)\n-- 이 파일은 sql/gen/generate.js가 만듭니다.\n-- FK 검사를 잠시 꺼요: 빈 테이블이라 검사할 행이 없고, 켜 두면 FK마다 테이블을 통째로 복사해서 아주 느려요(404개에 약 2분).\n-- ⚠️ 데이터가 들어 있는 DB에 FK를 새로 걸 때는 이 방법을 쓰지 마세요(기존 행을 검사하지 않음).\n-- =====================================================================\nSET FOREIGN_KEY_CHECKS = 0;\n` + fkLines.join('\n') + '\nSET FOREIGN_KEY_CHECKS = 1;\n');
 
 // ---- 공통 코드 데이터 ----
 const gl = [], cl = [];

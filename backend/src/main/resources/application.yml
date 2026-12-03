@@ -1,0 +1,29 @@
+# 비밀번호·키는 저장소 맨 위 .env에서 읽어요 (.env는 Git에 올라가지 않아요)
+spring:
+  application:
+    name: fashion-shop
+  config:
+    import: optional:file:../.env[.properties]
+  datasource:
+    # 앱은 데이터 읽기·쓰기만 하는 shop_app 계정으로 접속해요
+    url: jdbc:mysql://localhost:3308/shop?serverTimezone=Asia/Seoul&characterEncoding=UTF-8
+    username: shop_app
+    password: ${SHOP_DB_APP_PASSWORD}
+  flyway:
+    # 테이블·트리거는 shop_owner 계정으로 만들어요. 기준은 sql/ 폴더 (node sql/gen/to-flyway.js로 복사)
+    user: shop_owner
+    password: ${SHOP_DB_OWNER_PASSWORD}
+    locations: classpath:db/migration
+  jpa:
+    hibernate:
+      ddl-auto: validate   # 테이블을 만들거나 고치지 않고, 엔티티와 맞는지 확인만
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: Asia/Seoul
+
+shop:
+  crypto:
+    enc-key: ${SHOP_ENC_KEY}
+    hash-key: ${SHOP_HASH_KEY}
+  demo:
+    admin-password: ${DEMO_ADMIN_PASSWORD:}
