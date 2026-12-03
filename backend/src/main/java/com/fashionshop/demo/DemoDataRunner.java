@@ -29,11 +29,19 @@ public class DemoDataRunner implements ApplicationRunner {
     private final DemoProductSeeder productSeeder;
     private final JdbcClient jdbc;
     private final Resource productsFile;
+    private final DemoCustomerSeeder customerSeeder;
+    private final int customerCount;
+    private final String demoCustomerPassword;
 
     public DemoDataRunner(AdminAccountService admins, @Value("${shop.demo.admin-password:}") String demoAdminPassword,
                           DemoProductSeeder productSeeder, JdbcClient jdbc,
-                          @Value("${shop.demo.products-file:classpath:demo/products.json}") Resource productsFile) {
+                          @Value("${shop.demo.products-file:classpath:demo/products.json}") Resource productsFile,
+                          DemoCustomerSeeder customerSeeder, @Value("${shop.demo.customer-count:500}") int customerCount,
+                          @Value("${shop.demo.customer-password:}") String demoCustomerPassword) {
         this.productsFile = productsFile;
+        this.customerSeeder = customerSeeder;
+        this.customerCount = customerCount;
+        this.demoCustomerPassword = demoCustomerPassword;
         this.productSeeder = productSeeder;
         this.jdbc = jdbc;
         this.admins = admins;
@@ -44,9 +52,21 @@ public class DemoDataRunner implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         seedAdmins();
         seedProducts();
+        seedCustomers();
     }
 
-    /** 남성복 상품 (products.json, Pexels 실사진). 작성 = 관리자1, 가격 확정 = 관리자2 */
+    /** 회원 (2026-01-01 ~ 12-31 가입). 정지·해제는 관리자2가 처리 */
+    private void seedCustomers() {
+        if (customerCount <= 0) return;
+        if (demoCustomerPassword.isBlank()) {
+            throw new IllegalStateException(".env에 DEMO_CUSTOMER_PASSWORD가 없어요");
+        }
+        var staff = jdbc.sql("SELECT admin_id FROM admin WHERE admin_type = 'ADMIN_TYPE.STAFF' ORDER BY admin_id LIMIT 2")
+                .query(Long.class).list();
+        customerSeeder.seed(customerCount, demoCustomerPassword, staff.get(1));
+    }
+
+    /** 남성복 상품 (products.json, Unsplash 실사진). 작성 = 관리자1, 가격 확정 = 관리자2 */
     private void seedProducts() {
         var staff = jdbc.sql("SELECT admin_id FROM admin WHERE admin_type = 'ADMIN_TYPE.STAFF' ORDER BY admin_id LIMIT 2")
                 .query(Long.class).list();

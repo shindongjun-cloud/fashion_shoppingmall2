@@ -41,5 +41,6 @@ public abstract class IntegrationTest {
         r.add("shop.crypto.enc-key", () -> "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         r.add("shop.crypto.hash-key", () -> "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=");
         r.add("shop.demo.admin-password", () -> "test-admin-password-1234");
+        r.add("shop.demo.customer-password", () -> "testCustomer1234");
     }
 }

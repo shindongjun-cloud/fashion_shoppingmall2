@@ -27,3 +27,4 @@ shop:
     hash-key: ${SHOP_HASH_KEY}
   demo:
     admin-password: ${DEMO_ADMIN_PASSWORD:}
+    customer-password: ${DEMO_CUSTOMER_PASSWORD:}

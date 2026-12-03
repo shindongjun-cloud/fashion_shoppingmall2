@@ -42,7 +42,7 @@ public class DemoProductSeeder {
 
     private static final Logger log = LoggerFactory.getLogger(DemoProductSeeder.class);
 
-    // products.json 모양 (scripts/pexels-pick.mjs build 가 만들어요)
+    // products.json 모양 (scripts/photo-pick.mjs build 가 만들어요)
     public record Catalog(String source, List<ColorDef> colors, List<TopCategory> categories) {}
     public record ColorDef(String code, String name, String hex, String family) {}
     public record TopCategory(String code, String name, List<LeafCategory> children) {}
