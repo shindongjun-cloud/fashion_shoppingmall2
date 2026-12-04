@@ -536,19 +536,19 @@ public class CustomerAccountService {
     }
 
     /** 홍길동 → 홍*동, 이산 → 이*, 남궁민수 → 남**수 */
-    static String maskName(String name) {
+    public static String maskName(String name) {
         if (name.length() <= 1) return "*";
         if (name.length() == 2) return name.charAt(0) + "*";
         return name.charAt(0) + "*".repeat(name.length() - 2) + name.charAt(name.length() - 1);
     }
 
     /** 01012345678 → 010-****-5678 */
-    static String maskPhone(String digits) {
+    public static String maskPhone(String digits) {
         return digits.substring(0, 3) + "-****-" + digits.substring(digits.length() - 4);
     }
 
     /** honggildong@example.com → hon***@example.com */
-    static String maskEmail(String email) {
+    public static String maskEmail(String email) {
         int at = email.indexOf('@');
         String local = email.substring(0, at);
         return local.substring(0, Math.min(3, local.length())) + "***" + email.substring(at);

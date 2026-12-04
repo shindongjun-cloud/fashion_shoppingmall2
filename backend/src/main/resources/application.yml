@@ -28,3 +28,9 @@ shop:
   demo:
     admin-password: ${DEMO_ADMIN_PASSWORD:}
     customer-password: ${DEMO_CUSTOMER_PASSWORD:}
+  # 토스페이먼츠: 키는 .env (테스트 키 test_... 만 쓰는 중). 비밀 키는 서버에만, 공개 키는 결제 위젯용으로 화면에 줘요
+  toss:
+    secret-key: ${TOSS_SECRET_KEY:}
+    client-key: ${NEXT_PUBLIC_TOSS_CLIENT_KEY:}
+    base-url: https://api.tosspayments.com
+    merchant-code: tosspayments-docs-test

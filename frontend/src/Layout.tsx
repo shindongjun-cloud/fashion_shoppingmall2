@@ -2,25 +2,33 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { fetchCategories, type CategoryNode } from './api/product'
 import AuthProvider from './auth/AuthProvider'
+import CartProvider from './cart/CartProvider'
+import { useCart } from './cart/CartContext'
 import { useAuth } from './auth/AuthContext'
 
 // 모든 화면 공통: 위쪽 메뉴(대분류 → 소분류) + 로그인 메뉴 + 아래쪽 안내
 export default function Layout() {
   return (
     <AuthProvider>
-      <Shell />
+      <CartProvider>
+        <Shell />
+      </CartProvider>
     </AuthProvider>
   )
 }
 
-// 로그인 전: 로그인 · 회원가입 / 로그인 후: 홍*동님 · 로그아웃
+// 로그인 전: 로그인 · 회원가입 / 로그인 후: 홍*동님 · 로그아웃. 장바구니(담은 종류 수)는 둘 다
 function UserMenu() {
   const { me, signOut } = useAuth()
+  const { cart } = useCart()
   if (me === undefined) return <div className="user-menu" />
+  const count = cart.lines.length
   return (
     <div className="user-menu">
+      <Link to="/cart" className="cart-link" aria-label={`장바구니 ${count}종`}>장바구니{count > 0 && <span className="cart-badge">{count}</span>}</Link>
       {me ? (
         <>
+          <Link to="/orders">주문내역</Link>
           <Link to="/my">{me.nameMasked}님</Link>
           <button type="button" onClick={() => { signOut().catch(() => {}) }}>로그아웃</button>
         </>

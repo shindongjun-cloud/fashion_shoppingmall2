@@ -1,11 +1,20 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useParams, useSearchParams } from 'react-router'
+import { ApiError } from '../api/auth'
+import { useCart } from '../cart/CartContext'
 import { fetchProduct, formatPrice, NotFoundError, type ProductDetail } from '../api/product'
 import NotFoundPage from './NotFoundPage'
 
-// 상품 상세: 사진 · 컬러/사이즈 선택(품절 사이즈는 못 고름) · 실측표 · 상품정보제공고시
+// 상품 상세: 사진 · 컬러/사이즈 선택(품절 사이즈는 못 고름) · 수량 · 장바구니 담기 · 실측표 · 상품정보제공고시
+// 주소의 ?color=BK 로 컬러를 골라 둔 채 열 수 있어요(장바구니에서 상품을 누를 때)
 export default function ProductDetailPage() {
   const { code = '' } = useParams()
+  const [params] = useSearchParams()
+  const wantColor = params.get('color')
+  const { add } = useCart()
+  const [qty, setQty] = useState(1)
+  const [cartMsg, setCartMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [adding, setAdding] = useState(false)
   const [product, setProduct] = useState<ProductDetail | null>(null)
   const [state, setState] = useState<{ code: string; status: 'ok' | 'notFound' | 'error'; message?: string } | null>(null)
   const [colorCode, setColorCode] = useState<string | null>(null)
@@ -17,8 +26,10 @@ export default function ProductDetailPage() {
     fetchProduct(code, ctrl.signal)
       .then((p) => {
         setProduct(p)
-        setColorCode(p.colors[0]?.code ?? null)
+        setColorCode(p.colors.find((c) => c.code === wantColor)?.code ?? p.colors[0]?.code ?? null)
         setSizeCode(null)
+        setQty(1)
+        setCartMsg(null)
         setImageIndex(0)
         setState({ code, status: 'ok' })
         document.title = `${p.productName} | 패션몰`
@@ -28,7 +39,7 @@ export default function ProductDetailPage() {
         setState({ code, status: e instanceof NotFoundError ? 'notFound' : 'error', message: e.message })
       })
     return () => { ctrl.abort(); document.title = '패션몰' }
-  }, [code])
+  }, [code, wantColor])
 
   if (state?.code === code && state.status === 'notFound') return <NotFoundPage message="판매 중인 상품이 아니거나 없는 상품이에요" />
   if (state?.code === code && state.status === 'error') return <p className="error">상품을 못 불러왔어요: {state.message}</p>
@@ -37,6 +48,19 @@ export default function ProductDetailPage() {
   const color = product.colors.find((c) => c.code === colorCode) ?? product.colors[0]
   const image = color?.images[imageIndex] ?? color?.images[0]
   const size = color?.sizes.find((s) => s.sizeCode === sizeCode)
+
+  const addToCart = async () => {
+    if (!size) return
+    setAdding(true)
+    try {
+      await add(size.skuCode, qty)
+      setCartMsg({ ok: true, text: `${color?.name} / ${size.sizeName} ${qty}개를 담았어요.` })
+    } catch (e) {
+      setCartMsg({ ok: false, text: e instanceof ApiError ? e.message : '담지 못했어요. 잠시 뒤에 다시 해 주세요' })
+    } finally {
+      setAdding(false)
+    }
+  }
 
   return (
     <article className="detail">
@@ -84,7 +108,7 @@ export default function ProductDetailPage() {
           <div className="color-options">
             {product.colors.map((c) => (
               <button key={c.code} type="button" className={c.code === color?.code ? 'on' : ''} title={c.name}
-                      onClick={() => { setColorCode(c.code); setSizeCode(null); setImageIndex(0) }}>
+                      onClick={() => { setColorCode(c.code); setSizeCode(null); setImageIndex(0); setCartMsg(null) }}>
                 <span style={{ background: c.hex }} />{c.name}
               </button>
             ))}
@@ -94,7 +118,7 @@ export default function ProductDetailPage() {
           <div className="size-options">
             {color?.sizes.map((s) => (
               <button key={s.sizeCode} type="button" disabled={s.soldOut} className={s.sizeCode === sizeCode ? 'on' : ''}
-                      onClick={() => setSizeCode(s.sizeCode)} aria-pressed={s.sizeCode === sizeCode}>
+                      onClick={() => { setSizeCode(s.sizeCode); setCartMsg(null) }} aria-pressed={s.sizeCode === sizeCode}>
                 {s.sizeName}{s.soldOut && <small> 품절</small>}
               </button>
             ))}
@@ -105,7 +129,22 @@ export default function ProductDetailPage() {
               : size ? <>선택: {color?.name} / {size.sizeName} <code>{size.skuCode}</code></>
               : '사이즈를 골라 주세요'}
           </div>
-          <p className="hint">장바구니는 다음 단계에서 만들어요. 한 번에 최대 {product.maxOrderQuantity}개까지 주문할 수 있어요.</p>
+          <div className="buy-row">
+            <div className="stepper">
+              <button type="button" aria-label="하나 빼기" disabled={qty <= 1} onClick={() => setQty(qty - 1)}>−</button>
+              <span aria-live="polite">{qty}</span>
+              <button type="button" aria-label="하나 더하기" disabled={qty >= product.maxOrderQuantity} onClick={() => setQty(qty + 1)}>+</button>
+            </div>
+            <button type="button" className="btn-main add-cart" disabled={!size || adding} onClick={addToCart}>
+              {adding ? '담는 중…' : '장바구니 담기'}
+            </button>
+          </div>
+          {cartMsg && (
+            <p className={cartMsg.ok ? 'cart-added' : 'field-error'}>
+              {cartMsg.text}{cartMsg.ok && <> <Link to="/cart">장바구니 보기 ›</Link></>}
+            </p>
+          )}
+          <p className="hint">한 번에 최대 {product.maxOrderQuantity}개까지 주문할 수 있어요(컬러·사이즈 합계).</p>
           {!product.returnable && <p className="warn">⚠️ 교환·반품 제한: {product.returnLimitReason}</p>}
         </div>
       </div>

@@ -105,6 +105,22 @@ public class ProductCatalogService {
                 .filter(s -> s.price() > 0);
     }
 
+    /** 장바구니·주문은 화면에 SKU 코드(예: TOP-HD-0001-BK-M)를 써서, 코드로도 찾아요 */
+    public Optional<SellableSku> findSellableSkuByCode(String skuCode) {
+        if (skuCode == null || skuCode.isBlank()) return Optional.empty();
+        return jdbc.sql("SELECT sku_id FROM sku WHERE sku_code = ?").param(skuCode.trim()).query(Long.class).optional()
+                .flatMap(this::findSellableSku);
+    }
+
+    /** 다른 패키지(장바구니·주문)가 같은 판정 SQL을 쓰게 열어 둬요 */
+    public static String sellableSkuSql() {
+        return SELLABLE_SKU;
+    }
+
+    public static String currentPriceSql() {
+        return CURRENT_PRICE;
+    }
+
     // ---------------------------------------------------------------- 카테고리
 
     public List<CategoryNode> categories() {

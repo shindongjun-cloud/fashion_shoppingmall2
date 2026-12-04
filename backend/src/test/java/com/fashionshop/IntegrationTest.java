@@ -42,5 +42,6 @@ public abstract class IntegrationTest {
         r.add("shop.crypto.hash-key", () -> "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=");
         r.add("shop.demo.admin-password", () -> "test-admin-password-1234");
         r.add("shop.demo.customer-password", () -> "testCustomer1234");
+        r.add("shop.jobs.enabled", () -> "false");   // 정기 작업은 테스트가 직접 불러요
     }
 }

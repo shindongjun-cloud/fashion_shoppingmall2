@@ -41,6 +41,15 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/auth/signup/code", "/api/auth/signup",
                         "/api/auth/login", "/api/auth/logout").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/me").hasRole("CUSTOMER")
+                // 장바구니: 비회원 미리보기만 공개, 나머지는 회원
+                .requestMatchers(HttpMethod.POST, "/api/cart/preview").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/cart").hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.POST, "/api/cart/items", "/api/cart/items/*", "/api/cart/selection",
+                        "/api/cart/remove", "/api/cart/merge").hasRole("CUSTOMER")
+                // 주문·결제: 회원만 (비회원 주문은 다음 단계)
+                .requestMatchers(HttpMethod.GET, "/api/checkout", "/api/orders", "/api/orders/*", "/api/payments/*/status").hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.POST, "/api/me/addresses", "/api/orders", "/api/orders/*/abandon", "/api/orders/*/payment",
+                        "/api/payments/confirm", "/api/payments/fail").hasRole("CUSTOMER")
                 // 관리자: 로그인은 누구나, 첫 설정은 설정 중 세션만, 나머지는 설정을 마친 관리자만
                 .requestMatchers(HttpMethod.POST, "/api/admin/login", "/api/admin/logout").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/admin/me").hasAnyRole("ADMIN", "ADMIN_SETUP")
@@ -53,9 +62,12 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .addFilterBefore(new CustomerAuthFilter(sessions, secureCookie), UsernamePasswordAuthenticationFilter.class)
             .addFilterAfter(new AdminAuthFilter(adminSessions), CustomerAuthFilter.class)
-            // 로그인이 필요한 주소(/api/me, /api/admin/...)는 401 → 화면이 로그인 페이지로 보내요. 아직 열지 않은 주소는 그대로 403
+            // 로그인이 필요한 주소(/api/me, /api/cart, /api/admin/...)는 401 → 화면이 로그인 페이지로 보내요. 아직 열지 않은 주소는 그대로 403
             .exceptionHandling(e -> e.authenticationEntryPoint((req, res, ex) -> res.sendError(
-                    "/api/me".equals(req.getRequestURI()) || req.getRequestURI().startsWith("/api/admin/")
+                    "/api/me".equals(req.getRequestURI()) || req.getRequestURI().startsWith("/api/me/") || req.getRequestURI().startsWith("/api/admin/")
+                            || req.getRequestURI().startsWith("/api/cart")
+                            || req.getRequestURI().startsWith("/api/checkout") || req.getRequestURI().startsWith("/api/orders")
+                            || req.getRequestURI().startsWith("/api/payments")
                             ? HttpStatus.UNAUTHORIZED.value() : HttpStatus.FORBIDDEN.value())))
             .httpBasic(b -> b.disable())
             .formLogin(f -> f.disable());

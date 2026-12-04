@@ -10,6 +10,11 @@ import NotFoundPage from './pages/NotFoundPage'
 import SignupPage from './pages/SignupPage'
 import LoginPage from './pages/LoginPage'
 import MyPage from './pages/MyPage'
+import CartPage from './pages/CartPage'
+import CheckoutPage from './pages/CheckoutPage'
+import PaymentResultPage from './pages/PaymentResultPage'
+import OrdersPage from './pages/OrdersPage'
+import OrderDetailPage from './pages/OrderDetailPage'
 import AdminLayout from './admin/AdminLayout'
 import AdminLoginPage from './admin/AdminLoginPage'
 import AdminSetupPage from './admin/AdminSetupPage'
@@ -27,6 +32,12 @@ const router = createBrowserRouter([
       { path: '/signup', element: <SignupPage /> },
       { path: '/login', element: <LoginPage /> },
       { path: '/my', element: <MyPage /> },
+      { path: '/cart', element: <CartPage /> },
+      { path: '/checkout', element: <CheckoutPage /> },
+      { path: '/payment/success', element: <PaymentResultPage kind="success" /> },   // 토스 성공 주소
+      { path: '/payment/fail', element: <PaymentResultPage kind="fail" /> },         // 토스 실패 주소
+      { path: '/orders', element: <OrdersPage /> },
+      { path: '/orders/:orderNo', element: <OrderDetailPage /> },
       { path: '/dev/codes', element: <CodeViewerPage /> },   // 개발용: 공통 코드 확인
       { path: '*', element: <NotFoundPage /> },
     ],
