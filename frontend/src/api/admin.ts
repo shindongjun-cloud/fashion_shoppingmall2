@@ -51,7 +51,7 @@ export async function fetchAdminMe(): Promise<AdminMe | null> {
   return res.json()
 }
 
-async function getJson<T>(url: string): Promise<T> {
+export async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url)
   const data = await res.json().catch(() => null)
   if (res.status === 401) throw new ApiError(['로그인이 끝났어요. 다시 로그인해 주세요'])

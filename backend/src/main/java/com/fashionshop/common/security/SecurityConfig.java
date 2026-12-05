@@ -56,6 +56,10 @@ public class SecurityConfig {
                 .requestMatchers("/api/admin/setup").hasRole("ADMIN_SETUP")
                 .requestMatchers(HttpMethod.GET, "/api/admin/customers", "/api/admin/privacy-logs").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/customers/*/privacy").hasRole("ADMIN")
+                // 관리자 주문 관리: 역할(보기·출고)은 AdminOrderService가 다시 확인해요
+                .requestMatchers(HttpMethod.GET, "/api/admin/orders/dashboard", "/api/admin/orders/prepare", "/api/admin/orders/waiting").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/admin/orders/instruct", "/api/admin/orders/hold", "/api/admin/orders/release",
+                        "/api/admin/shipments/cancel").hasRole("ADMIN")
                 .requestMatchers("/error").permitAll()   // 404 같은 오류 응답이 403으로 바뀌지 않게
                 .anyRequest().denyAll())
             .csrf(c -> c.spa())

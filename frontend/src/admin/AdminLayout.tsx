@@ -7,6 +7,8 @@ import type { AdminCtx } from './useAdmin'
 // - 로그인 안 했으면 → /admin/login
 // - 첫 설정 전(임시 비밀번호)이면 → /admin/setup 만 쓸 수 있어요 (AD-73)
 
+const ORDER_ROLES = ['SUPER', 'CS', 'WAREHOUSE']   // 백엔드 AdminOrderService.VIEW_ROLES와 같게
+
 export default function AdminLayout() {
   const [me, setMe] = useState<AdminMe | null | undefined>(undefined)   // undefined = 확인 중
   const [error, setError] = useState<string | null>(null)
@@ -29,8 +31,11 @@ export default function AdminLayout() {
   const path = location.pathname
   if (!me && path !== '/admin/login') return <Navigate to="/admin/login" replace />
   if (me?.setup && path !== '/admin/setup') return <Navigate to="/admin/setup" replace />
+  // 주문을 볼 수 있는 역할(최고 관리자·고객센터·물류센터)은 주문 대시보드부터, 나머지는 고객 화면부터
+  const canOrders = !!me && ORDER_ROLES.includes(me.roleCode)
+  const home = canOrders ? '/admin/orders' : '/admin/customers'
   if (me && !me.setup && (path === '/admin/login' || path === '/admin/setup' || path === '/admin')) {
-    return <Navigate to="/admin/customers" replace />
+    return <Navigate to={home} replace />
   }
 
   const signOut = async () => {
@@ -42,9 +47,15 @@ export default function AdminLayout() {
   return (
     <div className="admin">
       <header className="admin-head">
-        <Link to="/admin/customers" className="admin-logo">MEN'S DAILY 관리자</Link>
+        <Link to={home} className="admin-logo">MEN'S DAILY 관리자</Link>
         {me && !me.setup && (
           <nav className="admin-nav">
+            {canOrders && <>
+              <NavLink to="/admin/orders" end>주문 대시보드</NavLink>
+              <NavLink to="/admin/orders/prepare">배송 준비중</NavLink>
+              <NavLink to="/admin/orders/waiting">배송 대기</NavLink>
+              <span className="admin-nav-sep" aria-hidden="true" />
+            </>}
             <NavLink to="/admin/customers">고객</NavLink>
             {me.superAdmin && <NavLink to="/admin/privacy-logs">개인정보 열람 기록</NavLink>}
           </nav>

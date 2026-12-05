@@ -20,6 +20,9 @@ import AdminLoginPage from './admin/AdminLoginPage'
 import AdminSetupPage from './admin/AdminSetupPage'
 import AdminCustomersPage from './admin/AdminCustomersPage'
 import AdminPrivacyLogsPage from './admin/AdminPrivacyLogsPage'
+import AdminOrderDashboardPage from './admin/AdminOrderDashboardPage'
+import AdminPreparePage from './admin/AdminPreparePage'
+import AdminWaitingPage from './admin/AdminWaitingPage'
 
 // 주소 → 화면
 const router = createBrowserRouter([
@@ -50,6 +53,9 @@ const router = createBrowserRouter([
       { index: true, element: null },
       { path: 'login', element: <AdminLoginPage /> },
       { path: 'setup', element: <AdminSetupPage /> },
+      { path: 'orders', element: <AdminOrderDashboardPage /> },
+      { path: 'orders/prepare', element: <AdminPreparePage /> },
+      { path: 'orders/waiting', element: <AdminWaitingPage /> },
       { path: 'customers', element: <AdminCustomersPage /> },
       { path: 'privacy-logs', element: <AdminPrivacyLogsPage /> },
     ],

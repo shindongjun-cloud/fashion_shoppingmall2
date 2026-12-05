@@ -18,6 +18,7 @@ cd backend
 ## DB 규칙
 - **테이블의 기준은 `sql/` 폴더**예요. 문서·생성기로 `sql/`을 고친 뒤 `node sql/gen/to-flyway.js`로 `src/main/resources/db/migration/V1~V15`에 복사해요. 복사본은 직접 고치지 않아요.
 - `V16__base_data.sql`(시스템 계정·기본 역할 6개·관리자 보안 서약)부터는 백엔드에만 있는 파일이에요.
+  - `V20__shipment_cancel_reason.sql`: 주문 상품 상태 변경 사유 "출고 취소"(공통 코드 1개). `sql/data`·생성기 spec에는 아직 없으니, 다음에 생성기로 공통 코드를 다시 만들 때 spec(03-order)에도 넣어야 해요.
 - 이미 적용한 V 파일을 고치면 Flyway가 멈춰요("Migrations have failed validation"). 출시 전에는 개발 DB를 새로 만들어요:
   `docker compose down -v && docker compose up -d`
 - JPA는 `ddl-auto=validate`: 테이블을 만들거나 고치지 않고 엔티티와 맞는지 확인만 해요.
