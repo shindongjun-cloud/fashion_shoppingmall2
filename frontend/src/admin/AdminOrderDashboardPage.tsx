@@ -43,12 +43,14 @@ export default function AdminOrderDashboardPage() {
           {tile('배송 준비중', d?.toPrepare, '/admin/orders/prepare')}
           {tile('배송 보류', d?.onHold, '/admin/orders/prepare?tab=HOLD')}
           {tile('배송 대기', d?.waiting, '/admin/orders/waiting', false, '출고 수')}
+          {tile('배송 중', d?.shipping, '/admin/orders/shipping', false, '배송 수')}
           {tile('오늘 출고 기한', d?.dueToday, '/admin/orders/prepare', true)}
           {tile('출고 기한 넘김', d?.overdue, '/admin/orders/prepare', true, '법정 3영업일')}
-          {tile('결제 확인 필요', d?.paymentUnknown, '/admin/orders', true, '처리 화면은 다음 단계')}
+          {tile('결제 확인 필요', d?.paymentUnknown, '/admin/payments', true)}
+          {tile('배송 점검 필요', d?.deliveryIssue, '/admin/orders/shipping?tab=ISSUE', true, '미수령 신고·집하 지연·정체')}
         </div>
       </div>
-      <p className="admin-muted">숫자는 주문 수예요(배송 대기만 출고 수). 출고 기한은 결제일 + 3법정영업일이에요(전자상거래법 15조①).</p>
+      <p className="admin-muted">숫자는 주문 수예요(배송 대기는 출고 수, 배송 중은 배송 수). 출고 기한은 결제일 + 3법정영업일이에요(전자상거래법 15조①).</p>
     </section>
   )
 }

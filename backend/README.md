@@ -18,6 +18,10 @@ cd backend
 ## DB 규칙
 - **테이블의 기준은 `sql/` 폴더**예요. 문서·생성기로 `sql/`을 고친 뒤 `node sql/gen/to-flyway.js`로 `src/main/resources/db/migration/V1~V15`에 복사해요. 복사본은 직접 고치지 않아요.
 - `V16__base_data.sql`(시스템 계정·기본 역할 6개·관리자 보안 서약)부터는 백엔드에만 있는 파일이에요.
+  - `V21__t17_pick_before_pack.sql`: 재고 T17(출고 상태) 삽입 전 트리거를 다시 만들어 "포장 완료 전 피킹 필수"(IV-86)를 더했어요. `sql/gen/triggers`(T17)에도 같은 검사를 넣어야 다음 생성 때 사라지지 않아요.
+  - `V25__t8_keep_payment_reason.sql`: 결제 T8의 `sp_t8_apply`를 다시 만들어 결제 이력 사유·처리자를 지켜요. `sql/gen/triggers`(T8)에도 같게 고쳐야 해요.
+  - `V23__packing_photo_destroyed.sql`(포장 사진 파기 시각·송장 입력 시각, CHECK 변경), `V24__claim_reason_cancel.sql`(클레임 사유 2개): `sql/` 설계(테이블 정의·데이터)에도 옮겨야 해요.
+  - `V26__confirm_soon_unique.sql`: 회원 알림에 구매 확정 예정 조건부 고유키(uk_member_notification_2). `sql/ddl`(V11 member_notification)에도 넣어야 해요.
   - `V20__shipment_cancel_reason.sql`: 주문 상품 상태 변경 사유 "출고 취소"(공통 코드 1개). `sql/data`·생성기 spec에는 아직 없으니, 다음에 생성기로 공통 코드를 다시 만들 때 spec(03-order)에도 넣어야 해요.
 - 이미 적용한 V 파일을 고치면 Flyway가 멈춰요("Migrations have failed validation"). 출시 전에는 개발 DB를 새로 만들어요:
   `docker compose down -v && docker compose up -d`

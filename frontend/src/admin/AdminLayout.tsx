@@ -54,6 +54,9 @@ export default function AdminLayout() {
               <NavLink to="/admin/orders" end>주문 대시보드</NavLink>
               <NavLink to="/admin/orders/prepare">배송 준비중</NavLink>
               <NavLink to="/admin/orders/waiting">배송 대기</NavLink>
+              <NavLink to="/admin/orders/shipping">배송 중</NavLink>
+              <NavLink to="/admin/claims">취소·환불</NavLink>
+              <NavLink to="/admin/payments">결제 확인</NavLink>
               <span className="admin-nav-sep" aria-hidden="true" />
             </>}
             <NavLink to="/admin/customers">고객</NavLink>

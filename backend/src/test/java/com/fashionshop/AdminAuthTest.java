@@ -45,7 +45,7 @@ class AdminAuthTest extends IntegrationTest {
         List<Long> ids = jdbc.queryForList("SELECT admin_id FROM admin WHERE login_email = 'admin2@example.com'", Long.class);
         if (!ids.isEmpty()) return ids.get(0);
         new DemoDataRunner(admins, demoPassword, productSeeder, jdbcClient,
-                new org.springframework.core.io.ClassPathResource("demo/없는-파일.json"), null, 0, "").run(null);
+                new org.springframework.core.io.ClassPathResource("demo/없는-파일.json"), null, 0, "", passwordEncoder).run(null);
         return jdbc.queryForObject("SELECT admin_id FROM admin WHERE login_email = 'admin2@example.com'", Long.class);
     }
 

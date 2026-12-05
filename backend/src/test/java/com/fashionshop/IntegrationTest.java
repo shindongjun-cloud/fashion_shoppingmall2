@@ -13,6 +13,9 @@ import org.testcontainers.utility.MountableFile;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public abstract class IntegrationTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    protected org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;   // 데모 관리자 넣기(DemoDataRunner)에 필요
+
     static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
             .withDatabaseName("shop")
             .withUsername("shop_owner")
@@ -43,5 +46,6 @@ public abstract class IntegrationTest {
         r.add("shop.demo.admin-password", () -> "test-admin-password-1234");
         r.add("shop.demo.customer-password", () -> "testCustomer1234");
         r.add("shop.jobs.enabled", () -> "false");   // 정기 작업은 테스트가 직접 불러요
+        r.add("shop.shipping.photo-dir", () -> "build/test-packing-photos");   // 포장 사진은 빌드 폴더에
     }
 }

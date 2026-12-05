@@ -12,6 +12,7 @@ export default function AdminLoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [otp, setOtp] = useState('')
+  const [showPw, setShowPw] = useState(false)   // 붙여 넣은 값 확인용 (자동 완성 글자가 섞였는지)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -44,7 +45,10 @@ export default function AdminLoginPage() {
       </label>
       <label className="field">
         <span>비밀번호</span>
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+        <span className="pw-row">
+          <input type={showPw ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+          <button type="button" className="btn-sub" onClick={() => setShowPw((v) => !v)} aria-pressed={showPw}>{showPw ? '숨기기' : '보기'}</button>
+        </span>
       </label>
       <label className="field">
         <span>OTP 6자리</span>

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -43,9 +44,12 @@ public class OrderService {
     private final CartService cart;
     private final CryptoService crypto;
     private final DbSession session;
+    private final String trackingUrl;
     private final SecureRandom random = new SecureRandom();
 
-    public OrderService(JdbcClient jdbc, CartService cart, CryptoService crypto, DbSession session) {
+    public OrderService(JdbcClient jdbc, CartService cart, CryptoService crypto, DbSession session,
+                        @Value("${shop.shipping.tracking-url:}") String trackingUrl) {
+        this.trackingUrl = trackingUrl;
         this.jdbc = jdbc;
         this.cart = cart;
         this.crypto = crypto;
@@ -375,7 +379,7 @@ public class OrderService {
     // ================================================================ 내 주문 보기
 
     public record OrderLine(String skuCode, String productCode, String productName, String colorName, String sizeName, String imageUrl,
-                            long price, int quantity, long lineTotal, String status) {
+                            long price, int quantity, long lineTotal, String status, LocalDateTime autoConfirmAt) {
     }
 
     public record PaymentInfo(String status, String method, String cardInfo, LocalDateTime approvedAt, String receiptUrl,
@@ -385,23 +389,42 @@ public class OrderService {
     public record OrderDetail(String orderNo, String status, LocalDateTime orderedAt, LocalDateTime paymentExpiresAt, LocalDateTime paidAt,
                               long itemsTotal, long shippingFee, long surchargeFee, long finalAmount, List<OrderLine> lines,
                               String recipientName, String recipientPhone, String zipCode, String roadAddress, String detailAddress,
-                              String deliveryRequest, PaymentInfo payment, String shipDueDate) {
+                              String deliveryRequest, PaymentInfo payment, String shipDueDate, List<Tracking> trackings,
+                              boolean canConfirm, List<RefundInfo> refunds) {
+    }
+
+    /** 환불 (결제 취소·반품). 금액·상태·완료 시각만 */
+    public record RefundInfo(String refundNo, long amount, String status, LocalDateTime completedAt) {
+    }
+
+    /** 택배 조회: 중간 경유지는 저장하지 않고 택배사 조회 링크로 보여 줘요 */
+    public record Tracking(String carrierName, String trackingNo, String status, LocalDateTime pickedUpAt, LocalDateTime deliveredAt, String url,
+                           LocalDateTime notReceivedReportedAt, boolean canReportNotReceived, boolean notReceivedResolved) {
     }
 
     public record OrderListItem(String orderNo, String status, LocalDateTime orderedAt, String orderName, long finalAmount, int itemCount) {
     }
 
+    /**
+     * 화면에 보일 주문 상태: 주문 상태는 돈의 상태라 결제 뒤 전액 취소해도 "결제 완료"로 남아요(T1).
+     * 물건이 모두 취소됐으면 PAID_CANCELED(결제 취소)로 보여 줘요
+     */
+    static final String DISPLAY_STATUS = """
+            CASE WHEN o.status = 'ORDER_STATUS.PAID' AND NOT EXISTS (SELECT 1 FROM order_item x WHERE x.order_id = o.order_id
+                                                                      AND x.status <> 'ORDER_ITEM_STATUS.CANCELED')
+                 THEN 'ORDER_STATUS.PAID_CANCELED' ELSE o.status END""";
+
     /** 내 주문 목록: 결제 완료 + 결제 대기만 (결제하지 않고 끝난 시도는 숨겨요) */
     @Transactional(readOnly = true)
     public List<OrderListItem> myOrders(long memberId) {
         return jdbc.sql("""
-                SELECT o.order_no, o.status, o.created_at, o.final_payment_amount,
+                SELECT o.order_no, %s AS status, o.created_at, o.final_payment_amount,
                        (SELECT oi.product_name FROM order_item oi WHERE oi.order_id = o.order_id ORDER BY oi.order_item_seq LIMIT 1) AS first_name,
                        (SELECT COUNT(DISTINCT oi.sku_id) FROM order_item oi WHERE oi.order_id = o.order_id) AS kinds,
                        (SELECT COUNT(*) FROM order_item oi WHERE oi.order_id = o.order_id) AS cnt
                   FROM orders o
                  WHERE o.customer_id = ? AND o.status IN ('ORDER_STATUS.PAID', 'ORDER_STATUS.PENDING')
-                 ORDER BY o.created_at DESC LIMIT 50""")
+                 ORDER BY o.created_at DESC LIMIT 50""".formatted(DISPLAY_STATUS))
                 .param(memberId)
                 .query((rs, i) -> {
                     int kinds = rs.getInt("kinds");
@@ -417,25 +440,27 @@ public class OrderService {
     @Transactional(readOnly = true)
     public OrderDetail detail(long memberId, String orderNo) {
         Map<String, Object> o = jdbc.sql("""
-                SELECT o.order_id, o.order_no, o.status, o.created_at, o.payment_expires_at, o.paid_at, o.items_total_amount,
+                SELECT o.order_id, o.order_no, %s AS status, o.created_at, o.payment_expires_at, o.paid_at, o.items_total_amount,
                        o.base_shipping_fee, o.surcharge_shipping_fee, o.final_payment_amount,
                        a.recipient_name_encrypted, a.recipient_phone_encrypted, a.zip_code, a.road_address, a.detail_address_encrypted,
                        a.delivery_request_encrypted
                   FROM orders o JOIN order_shipping_address a ON a.order_id = o.order_id AND a.is_current = 1
-                 WHERE o.order_no = ? AND o.customer_id = ?""")
+                 WHERE o.order_no = ? AND o.customer_id = ?""".formatted(DISPLAY_STATUS))
                 .params(orderNo, memberId).query().listOfRows().stream().findFirst()
                 .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "주문을 찾을 수 없어요"));
         long orderId = ((Number) o.get("order_id")).longValue();
 
         List<OrderLine> lines = jdbc.sql("""
                 SELECT oi.sku_code, oi.product_code, oi.product_name, oi.color_name, oi.size_name, MIN(oi.image_url), oi.sale_price,
-                       COUNT(*) AS qty, SUM(oi.sale_price) AS total, MIN(oi.status) AS status
+                       COUNT(*) AS qty, SUM(oi.sale_price) AS total, MIN(oi.status) AS status,
+                       MIN(IF(oi.status = 'ORDER_ITEM_STATUS.DELIVERED', oi.auto_confirm_at, NULL)) AS confirm_at
                   FROM order_item oi WHERE oi.order_id = ?
                  GROUP BY oi.sku_code, oi.product_code, oi.product_name, oi.color_name, oi.size_name, oi.sale_price
                  ORDER BY MIN(oi.order_item_seq)""")
                 .param(orderId)
                 .query((rs, i) -> new OrderLine(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
-                        rs.getString(6), rs.getLong(7), rs.getInt(8), rs.getLong(9), rs.getString(10).substring("ORDER_ITEM_STATUS.".length())))
+                        rs.getString(6), rs.getLong(7), rs.getInt(8), rs.getLong(9), rs.getString(10).substring("ORDER_ITEM_STATUS.".length()),
+                        rs.getTimestamp(11) == null ? null : rs.getTimestamp(11).toLocalDateTime()))
                 .list();
 
         PaymentInfo pay = jdbc.sql("""
@@ -455,8 +480,27 @@ public class OrderService {
                 })
                 .optional().orElse(null);
 
-        String due = jdbc.sql("SELECT DATE_FORMAT(MIN(ship_due_date), '%Y-%m-%d') FROM order_item WHERE order_id = ?").param(orderId)
+        // 출고 예정은 아직 출고 전인 상품만 (취소·출고된 상품은 빼요)
+        String due = jdbc.sql("SELECT DATE_FORMAT(MIN(ship_due_date), '%Y-%m-%d') FROM order_item WHERE order_id = ? AND status IN ('ORDER_ITEM_STATUS.PAID', 'ORDER_ITEM_STATUS.PREPARING')").param(orderId)
                 .query(String.class).optional().orElse(null);
+        // 집하된 배송만 (송장이 있어도 집하 전이면 택배사 조회가 안 돼요)
+        List<Tracking> trackings = jdbc.sql("""
+                SELECT COALESCE(c.customer_code_name, c.admin_code_name), d.tracking_no, d.status, d.picked_up_at, d.delivered_at,
+                       d.not_received_reported_at, (%s) AS can_report, (d.not_received_reported_at IS NULL AND %s) AS resolved
+                  FROM delivery d LEFT JOIN common_code c ON c.code_id = d.carrier_code
+                 WHERE d.order_id = ? AND d.picked_up_at IS NOT NULL ORDER BY d.delivery_id""".formatted(CAN_REPORT_NOT_RECEIVED, REPORTED_ONCE))
+                .param(orderId)
+                .query((rs, i) -> new Tracking(rs.getString(1), rs.getString(2), rs.getString(3).substring("DELIVERY_STATUS.".length()),
+                        rs.getTimestamp(4).toLocalDateTime(), rs.getTimestamp(5) == null ? null : rs.getTimestamp(5).toLocalDateTime(),
+                        trackingUrl == null || trackingUrl.isBlank() ? null : trackingUrl.replace("{trackingNo}", rs.getString(2).replace("-", "")),
+                        rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toLocalDateTime(), rs.getBoolean(7), rs.getBoolean(8)))
+                .list();
+        List<RefundInfo> refunds = jdbc.sql("""
+                SELECT refund_no, refund_total_amount, status, completed_at FROM refund WHERE order_id = ? ORDER BY refund_id""")
+                .param(orderId)
+                .query((rs, i) -> new RefundInfo(rs.getString(1), rs.getLong(2), rs.getString(3).substring("REFUND_STATUS.".length()),
+                        rs.getTimestamp(4) == null ? null : rs.getTimestamp(4).toLocalDateTime()))
+                .list();
         byte[] req = (byte[]) o.get("delivery_request_encrypted");
         return new OrderDetail((String) o.get("order_no"), ((String) o.get("status")).substring("ORDER_STATUS.".length()),
                 (LocalDateTime) o.get("created_at"), (LocalDateTime) o.get("payment_expires_at"), (LocalDateTime) o.get("paid_at"),
@@ -464,7 +508,126 @@ public class OrderService {
                 ((Number) o.get("surcharge_shipping_fee")).longValue(), ((Number) o.get("final_payment_amount")).longValue(), lines,
                 crypto.decrypt((byte[]) o.get("recipient_name_encrypted")), crypto.decrypt((byte[]) o.get("recipient_phone_encrypted")),
                 (String) o.get("zip_code"), (String) o.get("road_address"), crypto.decrypt((byte[]) o.get("detail_address_encrypted")),
-                req == null ? null : crypto.decrypt(req), pay, due);
+                req == null ? null : crypto.decrypt(req), pay, due, trackings, confirmableSeqs(orderId).size() > 0, refunds);
+    }
+
+    // ================================================================ 구매 확정 (O-49, O-140)
+
+    /**
+     * 확정을 미루는 경우 (oi = order_item):
+     * ① 진행 중 클레임(거절 포함 — 이의 제기 중일 수 있어요) ② 이 물건이 담긴 배송에 미수령 신고 ③ 처리 필요 "배송 문제" 메모
+     */
+    static final String CONFIRM_BLOCKED = """
+            (EXISTS (SELECT 1 FROM claim_item ci WHERE ci.order_id = oi.order_id AND ci.order_item_seq = oi.order_item_seq
+                      AND ci.status NOT IN ('CLAIM_ITEM_STATUS.REFUNDED', 'CLAIM_ITEM_STATUS.EXCHANGED', 'CLAIM_ITEM_STATUS.WITHDRAWN',
+                                            'CLAIM_ITEM_STATUS.SENT_BACK'))
+             OR EXISTS (SELECT 1 FROM shipment_item si JOIN delivery d ON d.shipment_id = si.shipment_id
+                         WHERE si.order_id = oi.order_id AND si.order_item_seq = oi.order_item_seq
+                           AND si.status <> 'SHIPMENT_ITEM_STATUS.CANCELED' AND d.not_received_reported_at IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM order_admin_memo m WHERE m.order_id = oi.order_id
+                         AND m.memo_type = 'MEMO_TYPE.DELIVERY_ISSUE' AND m.status = 'MEMO_STATUS.NEEDED'))""";
+
+    /** 지금 확정할 수 있는 물건 순번 (배송 완료 + 미루는 경우 아님) */
+    List<Integer> confirmableSeqs(long orderId) {
+        return jdbc.sql("""
+                SELECT oi.order_item_seq FROM order_item oi
+                 WHERE oi.order_id = ? AND oi.status = 'ORDER_ITEM_STATUS.DELIVERED' AND NOT %s ORDER BY oi.order_item_seq"""
+                .formatted(CONFIRM_BLOCKED)).param(orderId).query(Integer.class).list();
+    }
+
+    /** 고객 직접 구매 확정: 이 주문에서 배송 완료된 물건 전부. 남의 주문이면 "없음"과 같게 답해요 */
+    @Transactional
+    public int confirm(long memberId, String orderNo) {
+        Long orderId = jdbc.sql("SELECT order_id FROM orders WHERE order_no = ? AND customer_id = ? FOR UPDATE").params(orderNo, memberId)
+                .query(Long.class).optional()
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "주문을 찾을 수 없어요"));
+        List<Integer> seqs = confirmableSeqs(orderId);
+        if (seqs.isEmpty()) {
+            long delivered = jdbc.sql("SELECT COUNT(*) FROM order_item WHERE order_id = ? AND status = 'ORDER_ITEM_STATUS.DELIVERED'")
+                    .param(orderId).query(Long.class).single();
+            if (delivered > 0) throw new BusinessRuleException("교환·반품이나 배송 문의를 처리하는 중이라 지금은 구매 확정할 수 없어요");
+            long confirmed = jdbc.sql("SELECT COUNT(*) FROM order_item WHERE order_id = ? AND status = 'ORDER_ITEM_STATUS.CONFIRMED'")
+                    .param(orderId).query(Long.class).single();
+            throw new BusinessRuleException(confirmed > 0 ? "이미 구매 확정된 주문이에요" : "배송 완료된 상품이 없어요");
+        }
+        return confirmItems(orderId, seqs, "CUSTOMER_CONFIRM", "고객이 직접 구매 확정", "CUSTOMER:" + memberId);
+    }
+
+    /** 자동 구매 확정 1건(주문 단위, 정기 작업이 트랜잭션 안에서 불러요): 예정 일시가 지난 물건만. 돌려준 값 = 확정한 물건 수 */
+    public int autoConfirm(long orderId, String by) {
+        jdbc.sql("SELECT order_id FROM orders WHERE order_id = ? FOR UPDATE").param(orderId).query(Long.class).single();
+        List<Integer> seqs = jdbc.sql("""
+                SELECT oi.order_item_seq FROM order_item oi
+                 WHERE oi.order_id = ? AND oi.status = 'ORDER_ITEM_STATUS.DELIVERED' AND oi.auto_confirm_at <= NOW(3) AND NOT %s
+                 ORDER BY oi.order_item_seq""".formatted(CONFIRM_BLOCKED)).param(orderId).query(Integer.class).list();
+        if (seqs.isEmpty()) return 0;
+        return confirmItems(orderId, seqs, "AUTO_CONFIRM", "배송 완료 7일 경과 자동 확정", by);
+    }
+
+    private int confirmItems(long orderId, List<Integer> seqs, String reasonType, String reason, String by) {
+        session.set(DbSession.ITEM_REASON_TYPE, reasonType);
+        session.set(DbSession.ITEM_REASON, reason);
+        String in = String.join(",", seqs.stream().map(String::valueOf).toList());
+        // T3: 이력 + 구매 적립 확정(적립 예정이 있으면)
+        return jdbc.sql("UPDATE order_item SET status = 'ORDER_ITEM_STATUS.CONFIRMED', updated_by = ? WHERE order_id = ? AND status = 'ORDER_ITEM_STATUS.DELIVERED' AND order_item_seq IN (" + in + ")")
+                .params(by, orderId).update();
+    }
+
+    // ================================================================ 못 받았어요 (미수령 신고, DL-52)
+
+    /**
+     * 신고할 수 있는 배송(d = delivery): 집하 뒤 ~ 배송 완료, 아직 신고 안 함, 구매 확정 안 된 물건이 남아 있음.
+     * 분실·반송·취소된 배송은 이미 처리 중이라 빼요
+     */
+    /** 이 배송에 고객 미수령 신고를 한 적이 있음 (신고 때 시스템 계정이 쓰는 "배송 문제" 메모로 판단, 처리 뒤에도 남아요) */
+    static final String REPORTED_ONCE = """
+            EXISTS (SELECT 1 FROM order_admin_memo m JOIN admin a ON a.admin_id = m.written_by_admin_id AND a.system_job_code = 'SYSTEM'
+                     WHERE m.order_id = d.order_id AND m.target_delivery_id = d.delivery_id AND m.memo_type = 'MEMO_TYPE.DELIVERY_ISSUE')""";
+
+    /** 배송마다 한 번만 신고할 수 있어요. 처리된 뒤 다시 문제가 있으면 고객센터로 (자동 확정을 계속 멈추지 못하게) */
+    static final String CAN_REPORT_NOT_RECEIVED = """
+            d.picked_up_at IS NOT NULL AND d.not_received_reported_at IS NULL AND NOT""" + " " + REPORTED_ONCE + """
+
+            AND d.status IN ('DELIVERY_STATUS.PICKED_UP', 'DELIVERY_STATUS.IN_TRANSIT', 'DELIVERY_STATUS.OUT_FOR_DELIVERY', 'DELIVERY_STATUS.DELIVERED')
+            AND EXISTS (SELECT 1 FROM shipment_item si JOIN order_item oi ON oi.order_id = si.order_id AND oi.order_item_seq = si.order_item_seq
+                         WHERE si.shipment_id = d.shipment_id AND si.status <> 'SHIPMENT_ITEM_STATUS.CANCELED'
+                           AND oi.status IN ('ORDER_ITEM_STATUS.SHIPPED', 'ORDER_ITEM_STATUS.DELIVERED'))""";
+
+    /**
+     * 고객 "못 받았어요": 신고 일시를 남기고 처리 필요 "배송 문제" 메모를 자동으로 만들어요(작성자 = 시스템 계정).
+     * 신고가 풀릴 때까지 자동 구매 확정을 멈춰요(O-140). 처리는 관리자가 해요
+     */
+    @Transactional
+    public void reportNotReceived(long memberId, String orderNo, String detail) {
+        String text = detail == null ? "" : detail.strip();
+        if (text.length() > 500) throw new BusinessRuleException("내용은 500자까지 쓸 수 있어요");
+        Long orderId = jdbc.sql("SELECT order_id FROM orders WHERE order_no = ? AND customer_id = ? FOR UPDATE").params(orderNo, memberId)
+                .query(Long.class).optional()
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "주문을 찾을 수 없어요"));
+        Map<String, Object> d = jdbc.sql("""
+                SELECT d.delivery_id, d.delivery_no, d.tracking_no FROM delivery d
+                 WHERE d.order_id = ? AND %s ORDER BY d.delivery_id DESC LIMIT 1 FOR UPDATE""".formatted(CAN_REPORT_NOT_RECEIVED))
+                .param(orderId).query().listOfRows().stream().findFirst().orElse(null);
+        if (d == null) {
+            long reported = jdbc.sql("SELECT COUNT(*) FROM delivery WHERE order_id = ? AND not_received_reported_at IS NOT NULL")
+                    .param(orderId).query(Long.class).single();
+            long resolved = jdbc.sql("SELECT COUNT(*) FROM delivery d WHERE d.order_id = ? AND d.not_received_reported_at IS NULL AND " + REPORTED_ONCE)
+                    .param(orderId).query(Long.class).single();
+            throw new BusinessRuleException(reported > 0 ? "이미 신고했어요. 고객센터에서 확인하고 연락드릴게요"
+                    : resolved > 0 ? "이미 신고하신 배송이에요. 다시 문제가 있으면 고객센터로 문의해 주세요"
+                    : "택배사가 가져간 뒤부터, 구매 확정 전까지 신고할 수 있어요");
+        }
+        String by = "CUSTOMER:" + memberId;
+        jdbc.sql("UPDATE delivery SET not_received_reported_at = NOW(3), updated_by = ? WHERE delivery_id = ?")
+                .params(by, d.get("delivery_id")).update();
+        long systemAdmin = jdbc.sql("SELECT admin_id FROM admin WHERE system_job_code = 'SYSTEM'").query(Long.class).single();
+        String content = "고객 미수령 신고 (" + d.get("delivery_no") + ", 송장 " + d.get("tracking_no") + ")" + (text.isEmpty() ? "" : ": " + text);
+        jdbc.sql("""
+                INSERT INTO order_admin_memo (order_id, memo_seq, target_delivery_id, memo_type, memo_content, written_by_admin_id, status,
+                                              destroy_scheduled_at, created_by, updated_by)
+                SELECT ?, IFNULL(MAX(memo_seq), 0) + 1, ?, 'MEMO_TYPE.DELIVERY_ISSUE', ?, ?, 'MEMO_STATUS.NEEDED', NOW(3) + INTERVAL 3 YEAR, ?, ?
+                  FROM order_admin_memo WHERE order_id = ?""")
+                .params(orderId, d.get("delivery_id"), content, systemAdmin, by, by, orderId).update();
     }
 
     /** 고객이 결제를 그만둠: 진행 중 결제가 없을 때만 바로 취소 (재고 예약이 풀려요) */

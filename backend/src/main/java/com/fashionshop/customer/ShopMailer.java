@@ -7,4 +7,7 @@ package com.fashionshop.customer;
 public interface ShopMailer {
 
     void sendSignupCode(String email, String code);
+
+    /** 주문 알림(배송 완료·구매 확정 예정 등). 돌려준 값 = 발송 업체 메시지 번호(없으면 null) */
+    String sendOrderNotice(String email, String subject, String body);
 }

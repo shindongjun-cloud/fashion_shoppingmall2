@@ -113,7 +113,7 @@ class SkeletonTest extends IntegrationTest {
     void 데모_관리자는_2명만_생기고_역할은_다른_최고_관리자만_줄_수_있다() {
         DemoDataRunner runner = new DemoDataRunner(admins, demoPassword, productSeeder, jdbcClient,
                 new org.springframework.core.io.ClassPathResource("demo/없는-파일.json"),   // 상품 넣기는 DemoProductTest에서 따로 시험
-                null, 0, "");   // 고객 넣기는 DemoCustomerTest에서 따로 시험
+                null, 0, "", passwordEncoder);   // 고객 넣기는 DemoCustomerTest에서 따로 시험
         runner.run(null);
         runner.run(null);   // 두 번 켜도 늘지 않아요
         // 다른 테스트(AdminAuthTest)가 만든 직원도 같은 DB에 있어서, 데모 두 계정만 셉니다

@@ -292,7 +292,7 @@ table.info th, table.info td { padding: 10px 12px; border: 1px solid #eee; }
 .order-status { display: inline-block; font-size: 0.78rem; font-weight: 700; padding: 2px 8px; border: 1px solid currentColor; justify-self: start; }
 .order-status.PAID { color: #1f6b2a; }
 .order-status.PENDING { color: #8a5a00; }
-.order-status.CANCELED, .order-status.EXPIRED { color: #888; }
+.order-status.CANCELED, .order-status.EXPIRED, .order-status.PAID_CANCELED { color: #888; }
 .order-detail .checkout-lines { background: #fff; border: 1px solid #e5e5e5; padding: 0 14px; margin: 12px 0; }
 .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .detail-grid > div { background: #fff; border: 1px solid #e5e5e5; padding: 4px 16px 12px; }
@@ -359,3 +359,53 @@ table.info th, table.info td { padding: 10px 12px; border: 1px solid #eee; }
 .todo-tile small { color: #9ca3af; font-size: 0.74rem; }
 .todo-tile.alert b { color: #c81e1e; }
 .todo-tile:hover { background: #eef2f7; }
+
+/* 배송중 처리: 배송 대기 줄의 작업 패널(피킹·포장·송장), 배송 중 관리 */
+.ship-shipped, .ship-picked_up, .ship-in_transit, .ship-out_for_delivery { background: #e8f1ff; color: #1d4ed8; }
+.ship-delivered { background: #e6f6ec; color: #17733a; }
+.order-table tr.work-row > td { background: #f7f8fa; padding: 12px 14px; }
+.work-panel { font-size: 0.86rem; }
+.work-grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 12px; }
+.work-step { background: #fff; border: 1px solid #e3e5e8; border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.work-step h3 { font-size: 0.92rem; margin: 0; }
+.work-step h3 small { color: #6b7280; font-weight: 400; margin-left: 4px; }
+.work-step p { margin: 0; }
+.work-note { padding: 6px 10px; border-radius: 6px; margin: 0 0 10px; font-weight: 600; }
+.work-step .work-note { margin: 0; }
+.work-note.ok { background: #e6f6ec; color: #17733a; }
+.work-note.bad { background: #fff1f1; color: #c81e1e; }
+.scan-form { display: flex; gap: 6px; }
+.scan-form input { flex: 1; padding: 7px 9px; border: 1px solid #c9ced8; border-radius: 4px; font: inherit; font-family: ui-monospace, Consolas, monospace; }
+.pick-table { width: 100%; border-collapse: collapse; }
+.pick-table td { padding: 6px 4px; border-top: 1px solid #eef0f3; vertical-align: top; }
+.pick-table td.mono { font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; white-space: nowrap; }
+.pick-table tr.done td { color: #17733a; }
+.pack-form { display: flex; flex-direction: column; gap: 8px; }
+.pack-form label { display: flex; flex-direction: column; gap: 4px; }
+.pack-photo { max-width: 100%; max-height: 160px; border: 1px solid #e3e5e8; border-radius: 4px; object-fit: contain; }
+.btn-link { background: none; border: 0; padding: 0; color: #2563eb; text-decoration: underline; cursor: pointer; font: inherit; }
+.reason-dialog label { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.tracking { margin-top: 8px; }
+.tracking .mono { font-family: ui-monospace, Consolas, monospace; }
+@media (max-width: 1000px) { .work-grid { grid-template-columns: 1fr; } }
+
+/* 고객 주문 상세: 구매 확정 */
+.confirm-box { display: flex; gap: 16px; align-items: center; justify-content: space-between; background: #f6f8fb; border: 1px solid #e3e7ee; border-radius: 8px; padding: 12px 16px; margin: 12px 0; }
+.confirm-box p { margin: 0; font-size: 0.88rem; color: #4b5563; }
+.confirm-box .btn-main { white-space: nowrap; }
+
+/* 못 받았어요 신고 (주문 상세) */
+.link-button { background: none; border: none; padding: 0; color: #2563eb; text-decoration: underline; cursor: pointer; font: inherit; }
+.report-box { background: #fff8f0; border: 1px solid #f1dcc4; border-radius: 8px; padding: 10px 12px; margin: 6px 0 10px; }
+.report-box textarea { width: 100%; min-height: 64px; box-sizing: border-box; margin: 6px 0; }
+/* 점검 필요 배송 */
+.issue-badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 0.78rem; background: #fdecec; color: #b42318; white-space: nowrap; }
+.issue-badge.PICKUP_OVERDUE, .issue-badge.STALLED { background: #fff4e5; color: #9a5b00; }
+.issue-memo { display: block; max-width: 260px; white-space: pre-wrap; }
+.pay-issue h2 { font-size: 1rem; margin: 18px 0 8px; }
+
+/* 관리자 로그인: 비밀번호 보기 */
+.pw-row { display: flex; gap: 6px; }
+.pw-row input { flex: 1; }
+.pw-row .btn-sub { white-space: nowrap; }
+.small-link { font-size: 0.78rem; }

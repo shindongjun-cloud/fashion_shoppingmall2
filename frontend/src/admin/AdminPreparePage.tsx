@@ -6,6 +6,8 @@ import { fetchPrepare, holdOrders, instructOrders, releaseOrders, type BulkResul
 import { BulkResultBox, DueBadge, ListTools, Pager, ReasonDialog, SearchPanel } from './orderUi'
 import { ORDER_KEYWORDS, shortDt, useOrderQuery, won } from './orderQuery'
 import { useAdmin } from './useAdmin'
+import { PaymentCancelDialog } from './PaymentCancelDialog'
+import { CANCEL_ROLES } from '../api/adminOrder'
 
 const SHIP_ROLES = ['SUPER', 'WAREHOUSE']
 const SORTS = [
@@ -28,6 +30,8 @@ export default function AdminPreparePage() {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<{ title: string; r: BulkResult } | null>(null)
   const [holding, setHolding] = useState(false)
+  const [canceling, setCanceling] = useState(false)
+  const canCancel = CANCEL_ROLES.includes(me?.roleCode ?? '')
   const [counts, setCounts] = useState<{ PREPARE?: number; HOLD?: number }>({})
 
   const [reloadKey, setReloadKey] = useState(0)   // 처리 뒤 목록 다시 불러오기
@@ -92,6 +96,9 @@ export default function AdminPreparePage() {
         <button type="button" className="btn-dark" disabled={busy || selected.length === 0}
           onClick={() => run('보류 해제', () => releaseOrders(selected))}>보류 해제</button>
       )}
+      <button type="button" className="btn-sub" disabled={!canCancel || busy || selected.length !== 1}
+        title={canCancel ? '주문 1건을 골라 결제를 전액 취소(환불)해요' : '최고 관리자·고객센터만 할 수 있어요'}
+        onClick={() => setCanceling(true)}>결제 취소</button>
       <span className="admin-muted">{selected.length > 0 ? `${selected.length}건 선택` : '주문을 골라 주세요'}</span>
     </div>
   )
@@ -112,6 +119,10 @@ export default function AdminPreparePage() {
 
       <BulkResultBox result={result} onClose={() => setResult(null)} />
       {error && <div className="form-error">{error.map((p) => <p key={p}>{p}</p>)}</div>}
+      {canceling && selected.length === 1 && (
+        <PaymentCancelDialog orderNo={selected[0]} amount={data?.items.find((r) => r.orderNo === selected[0])?.finalAmount}
+          onClose={() => setCanceling(false)} onDone={() => setReloadKey((k) => k + 1)} />
+      )}
       {holding && (
         <ReasonDialog title={`배송 보류 (${selected.length}건)`} busy={busy}
           help="보류 중인 주문은 출고 지시할 수 없어요. 사유는 주문 관리자 메모(출고 보류)로 남고, 고치지 않아요."

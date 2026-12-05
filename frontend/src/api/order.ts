@@ -78,7 +78,7 @@ export const failPayment = (orderId: string | null, code: string | null, message
   postJson<PaymentOutcome>('/api/payments/fail', { orderId, code, message })
 export const paymentStatus = (pgOrderNo: string) => getJson<PaymentOutcome>(`/api/payments/${encodeURIComponent(pgOrderNo)}/status`)
 
-export type OrderListItem = { orderNo: string; status: 'PAID' | 'PENDING'; orderedAt: string; orderName: string; finalAmount: number; itemCount: number }
+export type OrderListItem = { orderNo: string; status: 'PAID' | 'PAID_CANCELED' | 'PENDING' | 'CANCELED' | 'EXPIRED'; orderedAt: string; orderName: string; finalAmount: number; itemCount: number }
 export const fetchOrders = () => getJson<OrderListItem[]>('/api/orders')
 
 export type OrderLine = {
@@ -92,11 +92,12 @@ export type OrderLine = {
   quantity: number
   lineTotal: number
   status: string
+  autoConfirmAt: string | null   // 배송 완료된 물건의 자동 구매 확정 예정 일시
 }
 
 export type OrderDetail = {
   orderNo: string
-  status: 'PENDING' | 'PAID' | 'CANCELED' | 'EXPIRED'
+  status: 'PENDING' | 'PAID' | 'PAID_CANCELED' | 'CANCELED' | 'EXPIRED'   // PAID_CANCELED = 결제 뒤 모두 취소(환불)
   orderedAt: string
   paymentExpiresAt: string
   paidAt: string | null
@@ -113,13 +114,41 @@ export type OrderDetail = {
   deliveryRequest: string | null
   payment: { status: string; method: string; cardInfo: string | null; approvedAt: string | null; receiptUrl: string | null; failMessage: string | null } | null
   shipDueDate: string | null
+  trackings: Tracking[]   // 집하된 배송만
+  canConfirm: boolean     // 지금 구매 확정할 수 있는 물건이 있음
+  refunds: Refund[]       // 결제 취소·반품 환불
+}
+
+export type Refund = { refundNo: string; amount: number; status: string; completedAt: string | null }
+export const REFUND_STATUS_LABEL: Record<string, string> = {
+  // 고객에게 보이는 이름. 실패·계좌 대기도 고객센터가 처리 중이라 "확인 중"
+  CALCULATING: '환불 금액 계산 중', ACCOUNT_WAIT: '환불 계좌 확인 중', EXECUTE_WAIT: '환불 대기', EXECUTING: '환불 진행 중',
+  COMPLETED: '환불 완료', FAILED: '환불 확인 중', PARTIAL_FAILED: '환불 확인 중', CANCELED: '환불 취소',
+}
+
+/** 택배 조회: 중간 경유지는 택배사 조회 화면에서 봐요 */
+export type Tracking = {
+  carrierName: string | null
+  trackingNo: string
+  status: string
+  pickedUpAt: string
+  deliveredAt: string | null
+  url: string | null
+  notReceivedReportedAt: string | null   // "못 받았어요" 신고 시각
+  canReportNotReceived: boolean          // 집하 뒤 ~ 구매 확정 전, 이 배송에 신고한 적 없음 (배송마다 한 번)
+  notReceivedResolved: boolean           // 신고했고 고객센터가 처리함
 }
 export const fetchOrder = (orderNo: string) => getJson<OrderDetail>(`/api/orders/${encodeURIComponent(orderNo)}`)
+export const confirmOrder = (orderNo: string) =>
+  postJson<{ confirmed: number }>(`/api/orders/${encodeURIComponent(orderNo)}/confirm`, {})
+export const reportNotReceived = (orderNo: string, detail: string) =>
+  postJson<void>(`/api/orders/${encodeURIComponent(orderNo)}/not-received`, { detail })
 export const abandonOrder = (orderNo: string) => postJson<void>(`/api/orders/${encodeURIComponent(orderNo)}/abandon`, {})
 
 export const ORDER_STATUS_LABEL: Record<string, string> = {
   PENDING: '결제 대기',
   PAID: '결제 완료',
+  PAID_CANCELED: '결제 취소(환불)',
   CANCELED: '취소',
   EXPIRED: '결제 시간 초과',
 }

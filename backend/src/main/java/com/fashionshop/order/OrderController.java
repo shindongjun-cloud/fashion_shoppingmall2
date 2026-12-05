@@ -77,4 +77,23 @@ public class OrderController {
     public void abandon(@AuthenticationPrincipal CustomerPrincipal me, @PathVariable String orderNo) {
         orders.abandon(me.memberId(), orderNo);
     }
+
+    public record ConfirmResult(int confirmed) {
+    }
+
+    /** 고객 구매 확정: 배송 완료된 상품 전부 */
+    @PostMapping("/api/orders/{orderNo}/confirm")
+    public ConfirmResult confirm(@AuthenticationPrincipal CustomerPrincipal me, @PathVariable String orderNo) {
+        return new ConfirmResult(orders.confirm(me.memberId(), orderNo));
+    }
+
+    public record NotReceivedForm(String detail) {
+    }
+
+    /** 고객 "못 받았어요" */
+    @PostMapping("/api/orders/{orderNo}/not-received")
+    public void notReceived(@AuthenticationPrincipal CustomerPrincipal me, @PathVariable String orderNo,
+                            @org.springframework.web.bind.annotation.RequestBody(required = false) NotReceivedForm form) {
+        orders.reportNotReceived(me.memberId(), orderNo, form == null ? null : form.detail());
+    }
 }

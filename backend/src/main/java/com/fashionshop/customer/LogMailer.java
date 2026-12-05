@@ -17,4 +17,10 @@ public class LogMailer implements ShopMailer {
     public void sendSignupCode(String email, String code) {
         log.info("[개발용 메일] {} 로 보낼 가입 인증 코드: {} (10분 안에 입력)", CustomerAccountService.maskEmail(email), code);
     }
+
+    @Override
+    public String sendOrderNotice(String email, String subject, String body) {
+        log.info("[개발용 메일] {} 로 보낼 주문 알림: {} / {}", CustomerAccountService.maskEmail(email), subject, body);
+        return null;
+    }
 }

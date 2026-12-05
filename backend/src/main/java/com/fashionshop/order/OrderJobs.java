@@ -1,6 +1,8 @@
 package com.fashionshop.order;
 
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +22,9 @@ import com.fashionshop.payment.PaymentService;
  * 1) 확인 필요(UNKNOWN) 결제: 토스에 조회해서 정리 (10분 안이면 같은 키로 재승인)
  * 2) 결제창만 열어 두고 돌아오지 않은 결제(진행 중, 승인 요청 전): 주문 결제 만료가 지나면 "만료"
  * 3) 결제 만료가 지난 결제 대기 주문: "만료" → 재고 예약이 풀려요(T1). 진행 중·확인 필요 결제가 있으면 건너뛰어요(O-128)
+ * 4) 구매 확정 예정 알림: 자동 확정이 24시간 안에 오는 주문에 하루 전 알림(주문·확정일마다 한 번)
+ * 5) 자동 구매 확정: 배송 완료 + 7일이 지난 물건. 진행 중 클레임·미수령 신고·처리 필요 "배송 문제" 메모가 있으면 건너뛰어요(O-140)
+ * 6) 포장 사진 파기: 파기 예정일(출고 + 4개월)이 지난 사진. 분쟁 중인 주문은 미뤄요(IV-80)
  */
 @Service
 public class OrderJobs {
@@ -32,8 +37,13 @@ public class OrderJobs {
     private final DbSession session;
     private final OrderService orders;
     private final PaymentService payments;
+    private final OrderNotifier notifier;
+    private final AdminShippingService shipping;
 
-    public OrderJobs(JdbcClient jdbc, TransactionTemplate tx, DbSession session, OrderService orders, PaymentService payments) {
+    public OrderJobs(JdbcClient jdbc, TransactionTemplate tx, DbSession session, OrderService orders, PaymentService payments,
+                     OrderNotifier notifier, AdminShippingService shipping) {
+        this.notifier = notifier;
+        this.shipping = shipping;
         this.jdbc = jdbc;
         this.tx = tx;
         this.session = session;
@@ -82,7 +92,51 @@ public class OrderJobs {
                 log.error("주문 만료 실패 (order {}): {}", id, e.getMessage());
             }
         }
+        confirmOnce();
+        int purged = shipping.purgePhotos(BY);
+        if (purged > 0) log.info("포장 사진 파기 {}장", purged);
         return expired;
+    }
+
+    /** 4) 알림, 5) 자동 확정 결과 */
+    public record ConfirmRun(int noticed, int confirmedItems) {
+    }
+
+    public ConfirmRun confirmOnce() {
+        // 4) 하루 전 알림: 확정 예정이 지금 ~ 24시간 뒤인 주문 (주문마다 가장 이른 예정일)
+        List<Map<String, Object>> soon = jdbc.sql("""
+                SELECT oi.order_id, MIN(oi.auto_confirm_at) AS at FROM order_item oi
+                 WHERE oi.status = 'ORDER_ITEM_STATUS.DELIVERED' AND oi.auto_confirm_at > NOW(3) AND oi.auto_confirm_at <= NOW(3) + INTERVAL 1 DAY
+                   AND NOT %s
+                 GROUP BY oi.order_id LIMIT 500""".formatted(OrderService.CONFIRM_BLOCKED)).query().listOfRows();   // 미뤄질 물건에는 "내일 확정" 안내를 보내지 않아요
+        int noticed = 0;
+        for (var r : soon) {
+            long id = ((Number) r.get("order_id")).longValue();
+            try {
+                Boolean sent = tx.execute(s -> notifier.confirmSoon(id, (LocalDateTime) r.get("at"), BY));
+                if (Boolean.TRUE.equals(sent)) noticed++;
+            } catch (RuntimeException e) {
+                log.error("구매 확정 예정 알림 실패 (order {}): {}", id, e.getMessage());
+            }
+        }
+        // 대기 알림 발송 (방금 남긴 하루 전 알림 + 앞에서 놓친 것)
+        notifier.dispatchPending(BY);
+        // 5) 자동 확정: 주문마다 따로 트랜잭션
+        List<Long> due = jdbc.sql("""
+                SELECT DISTINCT oi.order_id FROM order_item oi
+                 WHERE oi.status = 'ORDER_ITEM_STATUS.DELIVERED' AND oi.auto_confirm_at <= NOW(3) AND NOT %s
+                 LIMIT 500""".formatted(OrderService.CONFIRM_BLOCKED)).query(Long.class).list();   // 미루는 물건은 빼야 500건 자리를 막지 않아요
+        int confirmed = 0;
+        for (long id : due) {
+            try {
+                Integer n = tx.execute(s -> orders.autoConfirm(id, BY));
+                confirmed += n == null ? 0 : n;
+            } catch (RuntimeException e) {
+                log.error("자동 구매 확정 실패 (order {}): {}", id, e.getMessage());
+            }
+        }
+        if (noticed > 0 || confirmed > 0) log.info("구매 확정 예정 알림 {}건, 자동 구매 확정 {}개", noticed, confirmed);
+        return new ConfirmRun(noticed, confirmed);
     }
 
     /** 1분마다. 테스트에서는 끄고(shop.jobs.enabled=false) runOnce()를 직접 불러요 */

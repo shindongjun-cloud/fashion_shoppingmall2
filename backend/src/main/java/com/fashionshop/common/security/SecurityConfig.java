@@ -48,7 +48,7 @@ public class SecurityConfig {
                         "/api/cart/remove", "/api/cart/merge").hasRole("CUSTOMER")
                 // 주문·결제: 회원만 (비회원 주문은 다음 단계)
                 .requestMatchers(HttpMethod.GET, "/api/checkout", "/api/orders", "/api/orders/*", "/api/payments/*/status").hasRole("CUSTOMER")
-                .requestMatchers(HttpMethod.POST, "/api/me/addresses", "/api/orders", "/api/orders/*/abandon", "/api/orders/*/payment",
+                .requestMatchers(HttpMethod.POST, "/api/me/addresses", "/api/orders", "/api/orders/*/abandon", "/api/orders/*/payment", "/api/orders/*/confirm", "/api/orders/*/not-received",
                         "/api/payments/confirm", "/api/payments/fail").hasRole("CUSTOMER")
                 // 관리자: 로그인은 누구나, 첫 설정은 설정 중 세션만, 나머지는 설정을 마친 관리자만
                 .requestMatchers(HttpMethod.POST, "/api/admin/login", "/api/admin/logout").permitAll()
@@ -60,6 +60,15 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/admin/orders/dashboard", "/api/admin/orders/prepare", "/api/admin/orders/waiting").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/orders/instruct", "/api/admin/orders/hold", "/api/admin/orders/release",
                         "/api/admin/shipments/cancel").hasRole("ADMIN")
+                // 배송중 처리: 피킹·포장·송장·집하·배송 완료 (역할은 AdminShippingService가 다시 확인)
+                .requestMatchers(HttpMethod.GET, "/api/admin/orders/shipping", "/api/admin/shipments/*", "/api/admin/shipments/*/photo").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/admin/shipments/*/scan", "/api/admin/shipments/*/manual-pick",
+                        "/api/admin/shipments/*/pack", "/api/admin/shipments/*/repack", "/api/admin/shipments/*/tracking",
+                        "/api/admin/shipments/pick-up", "/api/admin/deliveries/deliver", "/api/admin/deliveries/*/not-received/resolve").hasRole("ADMIN")
+                // 결제 전액 취소·결제 확인 (역할은 AdminPaymentCancelService가 다시 확인)
+                .requestMatchers(HttpMethod.GET, "/api/admin/payments/issues", "/api/admin/claims").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/admin/orders/*/cancel-payment", "/api/admin/payments/*/recheck",
+                        "/api/admin/payment-cancels/*/*/retry").hasRole("ADMIN")
                 .requestMatchers("/error").permitAll()   // 404 같은 오류 응답이 403으로 바뀌지 않게
                 .anyRequest().denyAll())
             .csrf(c -> c.spa())

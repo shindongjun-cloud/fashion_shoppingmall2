@@ -33,6 +33,8 @@ public class FakeToss implements TossGateway {
     }
 
     public final Deque<Next> script = new ArrayDeque<>();
+    /** 다음 취소 결과: OK, REJECT(400 거절), NO_RESPONSE_APPLIED(취소는 됐는데 응답 없음), NO_RESPONSE_NOT_APPLIED */
+    public final Deque<Next> cancelScript = new ArrayDeque<>();
     public final AtomicInteger confirmCalls = new AtomicInteger();
     public final AtomicInteger queryCalls = new AtomicInteger();
     public final AtomicInteger cancelCalls = new AtomicInteger();
@@ -42,6 +44,7 @@ public class FakeToss implements TossGateway {
 
     public synchronized void reset() {
         script.clear();
+        cancelScript.clear();
         confirmCalls.set(0);
         queryCalls.set(0);
         cancelCalls.set(0);
@@ -85,8 +88,17 @@ public class FakeToss implements TossGateway {
     public synchronized Result cancel(Long paymentId, int cancelSeq, String paymentKey, Long amount, String reason, String idempotencyKey) {
         cancelCalls.incrementAndGet();
         if (byIdempotencyKey.containsKey(idempotencyKey)) return byIdempotencyKey.get(idempotencyKey);
-        JsonNode body = json.readTree("{\"status\":\"CANCELED\",\"balanceAmount\":0,\"cancels\":[{\"transactionKey\":\"tx-" + paymentKey + "\"}]}");
-        return save(idempotencyKey, new Result(Outcome.OK, 200, body, null, null));
+        JsonNode body = json.readTree("{\"status\":\"CANCELED\",\"balanceAmount\":0,\"cancels\":[{\"transactionKey\":\"tx-" + idempotencyKey + "\"}]}");
+        Next next = cancelScript.isEmpty() ? Next.OK : cancelScript.poll();
+        return switch (next) {
+            case REJECT -> save(idempotencyKey, fail(400, "NOT_CANCELABLE_PAYMENT", "취소할 수 없는 결제예요"));
+            case NO_RESPONSE_APPLIED -> {
+                byIdempotencyKey.put(idempotencyKey, new Result(Outcome.OK, 200, body, null, null));
+                yield new Result(Outcome.NO_RESPONSE, 0, null, null, "응답 시간 초과");
+            }
+            case NO_RESPONSE_NOT_APPLIED -> new Result(Outcome.NO_RESPONSE, 0, null, null, "응답 시간 초과");
+            default -> save(idempotencyKey, new Result(Outcome.OK, 200, body, null, null));
+        };
     }
 
     @Override

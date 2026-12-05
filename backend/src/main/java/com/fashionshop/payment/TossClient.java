@@ -50,6 +50,7 @@ public class TossClient implements TossGateway {
                       JdbcClient jdbc, TransactionTemplate tx, JsonMapper json) {
         this.secretKey = unquote(secretKey);
         this.clientKey = unquote(clientKey);
+        requireTestKeys(this.secretKey, this.clientKey);
         this.baseUrl = baseUrl;
         this.merchantCode = merchantCode;
         this.testCode = testCode;
@@ -58,8 +59,21 @@ public class TossClient implements TossGateway {
         this.json = json;
     }
 
+    /**
+     * 출시 전에는 테스트 결제만 돼요. 실제 키(live_)나 테스트 키가 아닌 값이 들어오면 서버가 켜지지 않아요.
+     * 빈 값은 통과해요(결제 화면에서 "키가 설정되지 않았어요"로 막아요).
+     * 출시 때 실제 결제를 열려면 이 검사를 일부러 코드에서 바꿔야 해요(설정 한 줄로 풀리지 않게).
+     */
+    static void requireTestKeys(String secretKey, String clientKey) {
+        for (String[] k : new String[][] {{"TOSS_SECRET_KEY", secretKey}, {"NEXT_PUBLIC_TOSS_CLIENT_KEY", clientKey}}) {
+            String v = k[1];
+            if (v == null || v.isEmpty() || v.startsWith("test_")) continue;
+            throw new IllegalStateException(k[0] + "가 테스트 키(test_…)가 아니에요. 출시 전에는 테스트 결제만 쓸 수 있어서 서버를 켜지 않아요");
+        }
+    }
+
     /** .env에 KEY="값"처럼 따옴표로 적어도 따옴표는 빼요 (Spring은 .env 따옴표를 값의 일부로 읽어요) */
-    static String unquote(String v) {
+    public static String unquote(String v) {
         if (v == null) return "";
         String t = v.trim();
         if (t.length() >= 2 && (t.startsWith("\"") && t.endsWith("\"") || t.startsWith("'") && t.endsWith("'"))) t = t.substring(1, t.length() - 1).trim();
@@ -80,8 +94,8 @@ public class TossClient implements TossGateway {
         if (secretKey.isEmpty() || clientKey.isEmpty()) return "토스 키가 설정되지 않았어요 (.env의 TOSS_SECRET_KEY, NEXT_PUBLIC_TOSS_CLIENT_KEY)";
         boolean testS = secretKey.startsWith("test_"), testC = clientKey.startsWith("test_");
         if (testS != testC) return "토스 키가 짝이 안 맞아요 (하나는 테스트 키, 하나는 실제 키)";
-        if (!clientKey.matches("(test|live)_gck_.+")) return "결제 위젯용 클라이언트 키(test_gck_…)가 아니에요";
-        if (!secretKey.matches("(test|live)_gsk_.+")) return "결제 위젯용 시크릿 키(test_gsk_…)가 아니에요";
+        if (!clientKey.matches("test_gck_.+")) return "결제 위젯용 클라이언트 키(test_gck_…)가 아니에요";
+        if (!secretKey.matches("test_gsk_.+")) return "결제 위젯용 시크릿 키(test_gsk_…)가 아니에요";
         return null;
     }
 

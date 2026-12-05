@@ -8,9 +8,11 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import com.fashionshop.admin.AdminAccountService;
+import com.fashionshop.payment.TossClient;
 
 /**
  * 포트폴리오용 데모 데이터. "demo" 프로필로 켤 때만 돌아요:
@@ -32,12 +34,14 @@ public class DemoDataRunner implements ApplicationRunner {
     private final DemoCustomerSeeder customerSeeder;
     private final int customerCount;
     private final String demoCustomerPassword;
+    private final PasswordEncoder passwordEncoder;
 
     public DemoDataRunner(AdminAccountService admins, @Value("${shop.demo.admin-password:}") String demoAdminPassword,
                           DemoProductSeeder productSeeder, JdbcClient jdbc,
                           @Value("${shop.demo.products-file:classpath:demo/products.json}") Resource productsFile,
                           DemoCustomerSeeder customerSeeder, @Value("${shop.demo.customer-count:500}") int customerCount,
-                          @Value("${shop.demo.customer-password:}") String demoCustomerPassword) {
+                          @Value("${shop.demo.customer-password:}") String demoCustomerPassword, PasswordEncoder passwordEncoder) {
+        this.passwordEncoder = passwordEncoder;
         this.productsFile = productsFile;
         this.customerSeeder = customerSeeder;
         this.customerCount = customerCount;
@@ -45,7 +49,7 @@ public class DemoDataRunner implements ApplicationRunner {
         this.productSeeder = productSeeder;
         this.jdbc = jdbc;
         this.admins = admins;
-        this.demoAdminPassword = demoAdminPassword;
+        this.demoAdminPassword = TossClient.unquote(demoAdminPassword);   // .env 따옴표는 값이 아니에요
     }
 
     @Override
@@ -59,15 +63,27 @@ public class DemoDataRunner implements ApplicationRunner {
     /**
      * 데모 관리자1을 "첫 로그인 대기"로: 관리자2가 임시 비밀번호(= .env의 DEMO_ADMIN_PASSWORD)를 발급해요.
      * 사용자가 /admin/login 에서 들어와 새 비밀번호 + 자기 휴대폰 OTP 앱 등록 + 보안 서약을 하면 "사용"이 돼요.
-     * 한 번도 로그인하지 않았을 때만 (임시 비밀번호 24시간이 지났으면 켤 때마다 다시 발급).
+     * 한 번도 로그인하지 않았을 때만. 임시 비밀번호 24시간이 지났거나, .env 값이 바뀌어 지금 값과 다르면 켤 때 다시 발급해요.
      */
     private void prepareAdminFirstLogin() {
+        if (demoAdminPassword.isBlank()) {
+            log.info("[데모] DEMO_ADMIN_PASSWORD가 비어 있어서 admin1 임시 비밀번호를 만들지 않아요");
+            return;
+        }
         var row = jdbc.sql("""
-                SELECT admin_id, status, temp_password_expires_at > NOW(3) AS alive FROM admin
+                SELECT admin_id, status, password_hash, temp_password_expires_at > NOW(3) AS alive FROM admin
                  WHERE login_email = 'admin1@example.com' AND last_login_at IS NULL""").query().listOfRows();
-        if (row.isEmpty()) return;
+        if (row.isEmpty()) {
+            log.info("[데모] admin1은 이미 로그인한 적이 있어서 임시 비밀번호를 만들지 않아요");
+            return;
+        }
         boolean alive = row.get(0).get("alive") != null && ((Number) row.get(0).get("alive")).intValue() == 1;
-        if ("ADMIN_STATUS.REGISTERED".equals(row.get(0).get("status")) && alive) return;
+        String hash = (String) row.get(0).get("password_hash");
+        boolean same = hash != null && passwordEncoder.matches(demoAdminPassword, hash);
+        if ("ADMIN_STATUS.REGISTERED".equals(row.get(0).get("status")) && alive && same) {
+            log.info("[데모] admin1 임시 비밀번호가 .env 값과 같고 아직 살아 있어서 그대로 둬요");
+            return;
+        }
         long admin1 = ((Number) row.get(0).get("admin_id")).longValue();
         long admin2 = jdbc.sql("SELECT admin_id FROM admin WHERE login_email = 'admin2@example.com'").query(Long.class).single();
         admins.reissueTempPassword(admin2, admin1, demoAdminPassword, "데모: 첫 로그인 설정 체험용 임시 비밀번호");

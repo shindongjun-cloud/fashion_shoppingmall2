@@ -1,5 +1,5 @@
-// 관리자 주문 관리 API (backend/.../order/AdminOrderController.java)
-import { postJson } from './auth'
+// 관리자 주문 관리 API (backend/.../order/AdminOrderController.java, AdminShippingController.java)
+import { ApiError, csrfHeader, postJson } from './auth'
 import { getJson, type Page } from './admin'
 
 export type Dashboard = {
@@ -9,6 +9,8 @@ export type Dashboard = {
   dueToday: number       // 오늘이 출고 기한
   overdue: number        // 출고 기한 넘김
   paymentUnknown: number // 결제 확인 필요
+  shipping: number       // 배송 중 (집하 완료 ~ 배송 출발)
+  deliveryIssue: number  // 점검 필요 배송 (미수령 신고·집하 지연·배송 정체)
 }
 
 export type PrepareRow = {
@@ -39,6 +41,67 @@ export type WaitingRow = {
   finalAmount: number
   shipDueDate: string | null
   locationName: string
+  deliveryNo: string | null
+  trackingNo: string | null
+  pickedCount: number
+  boxSize: string | null
+  addressChanged: boolean   // 송장 입력 뒤 배송지가 바뀜 → 송장 다시 출력
+}
+
+export type PickItem = {
+  seq: number
+  orderItemSeq: number
+  productName: string
+  colorName: string
+  sizeName: string
+  skuCode: string
+  locationName: string
+  pickedAt: string | null
+  pickType: 'BARCODE' | 'MANUAL' | null
+  manualReason: string | null
+}
+
+export type ShipmentWork = {
+  shipmentNo: string
+  status: 'INSTRUCTED' | 'PICKING' | 'PACKED' | 'SHIPPED' | 'CANCELED'
+  orderNo: string
+  deliveryNo: string | null
+  deliveryStatus: string | null
+  carrierName: string | null
+  trackingNo: string | null
+  boxSize: string | null
+  hasPhoto: boolean
+  packedAt: string | null
+  addressChanged: boolean
+  items: PickItem[]
+}
+
+export type PickResult = { seq: number; skuCode: string; picked: number; total: number }
+
+export type ShippingRow = {
+  deliveryNo: string
+  deliveryStatus: 'WAITING' | 'PICKED_UP' | 'IN_TRANSIT' | 'OUT_FOR_DELIVERY' | 'DELIVERED'
+  pickedUpAt: string | null       // 점검 필요 탭의 집하 지연은 비어 있어요
+  deliveredAt: string | null
+  orderNo: string
+  orderedAt: string
+  ordererName: string
+  recipientName: string
+  carrierName: string | null
+  trackingNo: string
+  shipmentNo: string
+  orderName: string
+  quantity: number
+  deliveredPlace: string | null
+  autoConfirmAt: string | null   // 남은 배송 완료 물건의 자동 확정 예정
+  confirmedCount: number          // 구매 확정된 물건 수
+  notReceivedReportedAt: string | null   // 고객 "못 받았어요" 신고 시각
+  issue: 'NOT_RECEIVED' | 'PICKUP_OVERDUE' | 'STALLED' | null
+  issueMemo: string | null        // 처리 필요 배송 문제 메모 (신고 내용)
+  hasPhoto: boolean               // 포장 사진 있음 (분쟁 증거, 출고 + 4개월 보관)
+  photoDestroyedAt: string | null // 보관 기간이 지나 파기됨
+  photoDeleteDueDate: string | null
+  trackingRegisteredAt: string | null // 송장 입력 시각 (집하 지연 판단 기준)
 }
 
 export type BulkResult = { succeeded: string[]; failed: { key: string; message: string }[] }
@@ -70,3 +133,104 @@ export const holdOrders = (orderNos: string[], reason: string) => postJson<BulkR
 export const releaseOrders = (orderNos: string[]) => postJson<BulkResult>('/api/admin/orders/release', { orderNos })
 export const cancelShipments = (shipmentNos: string[], reason: string) =>
   postJson<BulkResult>('/api/admin/shipments/cancel', { shipmentNos, reason })
+
+// ---------------------------------------------------------------- 배송중 처리 (피킹 → 포장 → 송장 → 집하 → 배송 완료)
+const enc = encodeURIComponent
+
+export const fetchShipmentWork = (shipmentNo: string) => getJson<ShipmentWork>(`/api/admin/shipments/${enc(shipmentNo)}`)
+export const scanBarcode = (shipmentNo: string, barcode: string) =>
+  postJson<PickResult>(`/api/admin/shipments/${enc(shipmentNo)}/scan`, { barcode })
+export const manualPick = (shipmentNo: string, seq: number, reason: string) =>
+  postJson<PickResult>(`/api/admin/shipments/${enc(shipmentNo)}/manual-pick`, { seq, reason })
+export const repack = (shipmentNo: string, reason: string) => postJson<void>(`/api/admin/shipments/${enc(shipmentNo)}/repack`, { reason })
+export const registerTracking = (shipmentNo: string, trackingNo: string) =>
+  postJson<void>(`/api/admin/shipments/${enc(shipmentNo)}/tracking`, { trackingNo })
+export const pickUp = (shipmentNos: string[]) => postJson<BulkResult>('/api/admin/shipments/pick-up', { shipmentNos })
+export const deliver = (deliveryNos: string[], place: string, reason: string) =>
+  postJson<BulkResult>('/api/admin/deliveries/deliver', { deliveryNos, place: place || null, reason })
+export const fetchShipping = (tab: 'SHIPPING' | 'DELIVERED' | 'ISSUE', q: OrderQuery) =>
+  getJson<Page<ShippingRow>>(`/api/admin/orders/shipping?${qs({ tab, ...q })}`)
+/** 포장 사진은 비공개라 관리자 로그인 쿠키로만 열려요 */
+export const packingPhotoUrl = (shipmentNo: string) => `/api/admin/shipments/${enc(shipmentNo)}/photo`
+
+/** 포장 완료: 상자 크기 + 사진 파일 (multipart) */
+export async function packShipment(shipmentNo: string, boxSize: string, photo: File): Promise<void> {
+  const form = new FormData()
+  form.set('boxSize', boxSize)
+  form.set('photo', photo)
+  const res = await fetch(`/api/admin/shipments/${enc(shipmentNo)}/pack`, { method: 'POST', headers: await csrfHeader(), body: form })
+  if (res.ok) return
+  const data = await res.json().catch(() => null)
+  throw new ApiError(data?.problems ?? [res.status === 413 ? '사진이 너무 커요(10MB까지)' : `서버 응답 ${res.status}`])
+}
+
+/** 미수령 신고 처리: 신고를 비우고(자동 확정 다시 진행) 처리 내용을 메모로 남겨요. 사유 필수 */
+export const resolveNotReceived = (deliveryNo: string, reason: string) =>
+  postJson<void>(`/api/admin/deliveries/${enc(deliveryNo)}/not-received/resolve`, { reason })
+
+// ---------------------------------------------------------------- 결제 전액 취소 · 결제 확인 (AdminPaymentController.java)
+export type CancelResult = {
+  orderNo: string
+  claimNo: string | null
+  refundNo: string | null
+  amount: number
+  result: 'DONE' | 'FAILED' | 'UNKNOWN'
+  message: string | null
+}
+export type PendingPayment = {
+  orderNo: string
+  pgOrderNo: string
+  status: string
+  amount: number
+  since: string | null
+  lastCheckedAt: string | null
+  ordererName: string
+}
+export type PendingCancel = {
+  orderNo: string
+  cancelSeq: number
+  paymentId: number
+  status: 'UNKNOWN' | 'FAILED' | 'REQUESTED'
+  amount: number
+  reason: string
+  failCode: string | null
+  failMessage: string | null
+  retryCount: number
+  requestedAt: string
+  refundNo: string | null
+}
+export type PaymentIssues = { payments: PendingPayment[]; cancels: PendingCancel[] }
+
+/** 결제 전액 취소·결제 확인 처리 역할 (서버 AdminPaymentCancelService.CANCEL_ROLES) */
+export const CANCEL_ROLES = ['SUPER', 'CS']
+export const CANCEL_REASONS = [
+  { value: 'CUSTOMER_CANCEL', label: '고객 요청으로 취소' },
+  { value: 'SELLER_CANCEL', label: '판매자 사정으로 취소(재고·상품 문제)' },
+]
+export const cancelPayment = (orderNo: string, reasonCode: string, reason: string) =>
+  postJson<CancelResult>(`/api/admin/orders/${enc(orderNo)}/cancel-payment`, { reasonCode, reason })
+export const fetchPaymentIssues = () => getJson<PaymentIssues>('/api/admin/payments/issues')
+export const recheckPayment = (pgOrderNo: string) => postJson<{ status: string }>(`/api/admin/payments/${enc(pgOrderNo)}/recheck`, {})
+export const retryCancel = (paymentId: number, cancelSeq: number) =>
+  postJson<CancelResult>(`/api/admin/payment-cancels/${paymentId}/${cancelSeq}/retry`, {})
+
+// ---------------------------------------------------------------- 취소·환불 목록 (AdminClaimService.java)
+export type ClaimRow = {
+  claimNo: string
+  claimType: string           // PAID_CANCEL (결제 후 취소). 반품·교환은 다음 단계
+  claimStatus: string
+  requestedAt: string
+  requesterType: string       // ADMIN_PROXY = 관리자 대리 접수
+  requesterName: string | null
+  channelType: string
+  reasonName: string | null
+  detail: string | null
+  orderNo: string
+  itemCount: number
+  refundNo: string | null
+  refundStatus: string | null
+  refundAmount: number | null
+  refundCompletedAt: string | null
+}
+export const fetchClaims = (q: OrderQuery) =>
+  getJson<Page<ClaimRow>>(`/api/admin/claims?${qs({ from: q.from, to: q.to, keyword: q.keyword, page: q.page, size: q.size })}`)

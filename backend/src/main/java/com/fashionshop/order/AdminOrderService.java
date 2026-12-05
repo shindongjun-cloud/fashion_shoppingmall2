@@ -23,7 +23,7 @@ import com.fashionshop.common.error.BusinessRuleException;
 import com.fashionshop.customer.CustomerAccountService;
 
 /**
- * 관리자 주문 관리 1단계: 배송 준비중(결제 완료) → 출고 지시(상품 준비 중) → 배송 대기 목록, 배송 보류, 출고 취소.
+ * 관리자 주문 관리 1단계(피킹부터는 {@link AdminShippingService}):배송 준비중(결제 완료) → 출고 지시(상품 준비 중) → 배송 대기 목록, 배송 보류, 출고 취소.
  * 화면은 카페24 "배송 준비중 관리 / 배송 대기 관리 / 주문 대시보드"를 참고했어요.
  *
  * - 출고 지시 = 출고(상자) 생성 + 물건마다 출고 상품(재고 예약 연결) + 주문 상품 "결제 완료 → 상품 준비 중". 한 트랜잭션 (O-52, IV-72)
@@ -50,7 +50,11 @@ public class AdminOrderService {
     private final TransactionTemplate tx;
     private final SecureRandom random = new SecureRandom();
 
-    public AdminOrderService(JdbcClient jdbc, DbSession session, CustomerAccountService accounts, PlatformTransactionManager txm) {
+    private final int stallDays;
+
+    public AdminOrderService(JdbcClient jdbc, DbSession session, CustomerAccountService accounts, PlatformTransactionManager txm,
+                             @org.springframework.beans.factory.annotation.Value("${shop.shipping.stall-days:4}") int stallDays) {
+        this.stallDays = stallDays;
         this.jdbc = jdbc;
         this.session = session;
         this.accounts = accounts;
@@ -60,7 +64,8 @@ public class AdminOrderService {
     // ================================================================ 대시보드
 
     /** 오늘의 할 일 (건수는 주문 수, 배송 대기는 출고 수) */
-    public record Dashboard(long toPrepare, long onHold, long waiting, long dueToday, long overdue, long paymentUnknown) {
+    public record Dashboard(long toPrepare, long onHold, long waiting, long dueToday, long overdue, long paymentUnknown, long shipping,
+                            long deliveryIssue) {
     }
 
     @Transactional(readOnly = true)
@@ -75,11 +80,38 @@ public class AdminOrderService {
                     WHERE oi.status IN ('ORDER_ITEM_STATUS.PAID', 'ORDER_ITEM_STATUS.PREPARING') AND oi.ship_due_date = CURDATE()) AS due_today,
                   (SELECT COUNT(DISTINCT oi.order_id) FROM order_item oi
                     WHERE oi.status IN ('ORDER_ITEM_STATUS.PAID', 'ORDER_ITEM_STATUS.PREPARING') AND oi.ship_due_date < CURDATE()) AS overdue,
-                  (SELECT COUNT(*) FROM payment p WHERE p.status = 'PAYMENT_STATUS.UNKNOWN') AS unknown_pay"""
-                .formatted(TO_PREPARE, OPEN_HOLD, TO_PREPARE, OPEN_HOLD, ACTIVE_SHIPMENT))
-                .query((rs, i) -> new Dashboard(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5), rs.getLong(6)))
+                  (SELECT COUNT(*) FROM payment p WHERE p.status = 'PAYMENT_STATUS.UNKNOWN') AS unknown_pay,
+                  (SELECT COUNT(*) FROM delivery d WHERE d.delivery_type = 'DELIVERY_TYPE.NORMAL' AND d.status IN (%s)) AS shipping,
+                  (SELECT COUNT(*) FROM delivery d WHERE d.delivery_type = 'DELIVERY_TYPE.NORMAL' AND %s) AS delivery_issue"""
+                .formatted(TO_PREPARE, OPEN_HOLD, TO_PREPARE, OPEN_HOLD, ACTIVE_SHIPMENT, IN_DELIVERY, deliveryIssue()))
+                .query((rs, i) -> new Dashboard(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8)))
                 .single();
     }
+
+    /** 미수령 신고가 걸린 배송 (d = delivery) */
+    static final String NOT_RECEIVED = "d.not_received_reported_at IS NOT NULL";
+    /** 송장 등록 + 1영업일이 지나도 집하가 없음 (DL-93): 오늘 영업일 순번 > 등록일 순번 + 1 */
+    static final String PICKUP_OVERDUE = """
+            (d.status = 'DELIVERY_STATUS.WAITING' AND d.tracking_registered_at IS NOT NULL
+             AND (SELECT c1.legal_business_day_seq FROM business_calendar c1 WHERE c1.calendar_date = CURDATE())
+               > (SELECT c2.legal_business_day_seq FROM business_calendar c2 WHERE c2.calendar_date = DATE(d.tracking_registered_at)) + 1)""";
+
+    /** 집하 뒤 정체 일수(설정 shop.shipping.stall-days)가 지나도 배송 완료가 아님 (DL-157) */
+    String stalled() {
+        return "(d.status IN (" + IN_DELIVERY + ") AND d.picked_up_at < NOW(3) - INTERVAL " + stallDays + " DAY)";
+    }
+
+    int stallDays() {
+        return stallDays;
+    }
+
+    /** 점검 필요 배송: 미수령 신고 / 집하 지연 / 배송 정체 */
+    String deliveryIssue() {
+        return "(" + NOT_RECEIVED + " OR " + PICKUP_OVERDUE + " OR " + stalled() + ")";
+    }
+
+    /** 배송 중 (집하 완료 ~ 배송 출발) */
+    static final String IN_DELIVERY = "'DELIVERY_STATUS.PICKED_UP', 'DELIVERY_STATUS.IN_TRANSIT', 'DELIVERY_STATUS.OUT_FOR_DELIVERY'";
 
     /** 결제 완료 주문 중 아직 출고 지시하지 않은 물건이 있는 주문 (o = orders) */
     private static final String TO_PREPARE = """
@@ -110,10 +142,10 @@ public class AdminOrderService {
     public record Page<T>(List<T> items, int page, int pageSize, long total, int totalPages) {
     }
 
-    private record Where(String sql, List<Object> params) {
+    record Where(String sql, List<Object> params) {
     }
 
-    private Where keyword(Search s, String dateColumn, boolean shipmentNoAllowed) {
+    Where keyword(Search s, String dateColumn, boolean shipmentNoAllowed) {
         StringBuilder w = new StringBuilder();
         List<Object> p = new ArrayList<>();
         if (s.from() != null) {
@@ -142,9 +174,13 @@ public class AdminOrderService {
                             : " AND EXISTS (SELECT 1 FROM order_shipping_address sa WHERE sa.order_id = o.order_id AND sa.is_current = 1 AND sa.recipient_phone_hash = ?)");
                     p.add(accounts.phoneHash(k));
                 }
-                case "SHIPMENT_NO" -> {
-                    if (!shipmentNoAllowed) throw new BusinessRuleException("출고번호는 배송 대기 목록에서 찾을 수 있어요");
-                    w.append(" AND s.shipment_no LIKE ?");
+                case "SHIPMENT_NO", "DELIVERY_NO", "TRACKING_NO" -> {
+                    if (!shipmentNoAllowed) throw new BusinessRuleException("출고번호·배송번호·송장번호는 배송 대기·배송 중 목록에서 찾을 수 있어요");
+                    w.append(switch (type) {
+                        case "SHIPMENT_NO" -> " AND s.shipment_no LIKE ?";
+                        case "DELIVERY_NO" -> " AND d.delivery_no LIKE ?";
+                        default -> " AND d.tracking_no LIKE ?";
+                    });
                     p.add(k.replaceAll("[^A-Za-z0-9-]", "") + "%");
                 }
                 default -> throw new BusinessRuleException("검색어 종류가 올바르지 않아요");
@@ -154,12 +190,12 @@ public class AdminOrderService {
     }
 
     /** 대표 상품명 + 외 n건 (SKU 종류 기준) */
-    private static String orderName(String first, int kinds) {
+    static String orderName(String first, int kinds) {
         if (first == null) return "";
         return kinds <= 1 ? first : first + " 외 " + (kinds - 1) + "건";
     }
 
-    private static <T> Page<T> page(List<T> items, Search s, long total) {
+    static <T> Page<T> page(List<T> items, Search s, long total) {
         int size = s.safeSize();
         return new Page<>(items, s.safePage(), size, total, (int) Math.max(1, (total + size - 1) / size));
     }
@@ -217,7 +253,8 @@ public class AdminOrderService {
 
     public record WaitingRow(String shipmentNo, String shipmentStatus, String round, LocalDateTime instructedAt, String orderNo,
                              LocalDateTime paidAt, String ordererName, String recipientName, String orderName, int quantity,
-                             long finalAmount, LocalDate shipDueDate, String locationName) {
+                             long finalAmount, LocalDate shipDueDate, String locationName,
+                             String deliveryNo, String trackingNo, int pickedCount, String boxSize, boolean addressChanged) {
     }
 
     @Transactional(readOnly = true)
@@ -230,6 +267,7 @@ public class AdminOrderService {
                   JOIN order_orderer oo ON oo.order_id = o.order_id
                   JOIN order_shipping_address sa ON sa.order_id = o.order_id AND sa.is_current = 1
                   JOIN stock_location l ON l.stock_location_id = s.ship_from_location_id
+                  LEFT JOIN delivery d ON d.shipment_id = s.shipment_id
                  WHERE s.shipment_type = 'DELIVERY_TYPE.NORMAL' AND s.status IN (%s)""".formatted(ACTIVE_SHIPMENT) + k.sql();
         long total = jdbc.sql("SELECT COUNT(*) " + from).params(k.params()).query(Long.class).single();
         String order = switch (s.sort() == null ? "" : s.sort()) {
@@ -249,20 +287,25 @@ public class AdminOrderService {
                          WHERE si.shipment_id = s.shipment_id) AS kinds,
                        (SELECT COUNT(*) FROM shipment_item si WHERE si.shipment_id = s.shipment_id AND si.status = 'SHIPMENT_ITEM_STATUS.WAITING') AS qty,
                        (SELECT MIN(oi.ship_due_date) FROM shipment_item si JOIN order_item oi ON oi.order_id = si.order_id AND oi.order_item_seq = si.order_item_seq
-                         WHERE si.shipment_id = s.shipment_id) AS ship_due
+                         WHERE si.shipment_id = s.shipment_id) AS ship_due,
+                       (SELECT COUNT(*) FROM shipment_item si WHERE si.shipment_id = s.shipment_id AND si.status = 'SHIPMENT_ITEM_STATUS.WAITING'
+                           AND si.picked_at IS NOT NULL) AS picked,
+                       d.delivery_no, d.tracking_no, s.box_size_type, (d.address_version <> sa.address_version) AS address_changed
                 """ + from + " ORDER BY " + order + " LIMIT ? OFFSET ?")
                 .params(params)
                 .query((rs, i) -> new WaitingRow(rs.getString("shipment_no"), code(rs.getString("status")), code(rs.getString("instruction_round_type")),
                         rs.getTimestamp("instructed_at").toLocalDateTime(), rs.getString("order_no"), rs.getTimestamp("paid_at").toLocalDateTime(),
                         rs.getString("orderer_name_masked"), rs.getString("recipient_name_masked"), orderName(rs.getString("first_name"), rs.getInt("kinds")),
                         rs.getInt("qty"), rs.getLong("final_payment_amount"),
-                        rs.getDate("ship_due") == null ? null : rs.getDate("ship_due").toLocalDate(), rs.getString("location_name")))
+                        rs.getDate("ship_due") == null ? null : rs.getDate("ship_due").toLocalDate(), rs.getString("location_name"),
+                        rs.getString("delivery_no"), rs.getString("tracking_no"), rs.getInt("picked"), code(rs.getString("box_size_type")),
+                        rs.getBoolean("address_changed")))
                 .list();
         return page(rows, s, total);
     }
 
     /** 'SHIPMENT_STATUS.PICKING' → 'PICKING' */
-    private static String code(String id) {
+    static String code(String id) {
         return id == null ? null : id.substring(id.indexOf('.') + 1);
     }
 
@@ -346,6 +389,7 @@ public class AdminOrderService {
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""")
                         .params(shipmentId, ++seq, orderId, it.seq(), it.skuId(), it.reservationId(), e.getKey(), by, by).update();
             }
+            insertDelivery(orderId, shipmentId, by);
             shipmentNos.add(no);
         }
 
@@ -375,6 +419,26 @@ public class AdminOrderService {
         throw new IllegalStateException("출고번호를 만들지 못했어요");
     }
 
+    /** 출고 1 : 배송 1. 출고 지시 때 "배송 대기"로 함께 만들어요(그때의 현재 배송지 버전). 배송번호 "D" + 날짜 + 무작위 8자리 */
+    private void insertDelivery(long orderId, long shipmentId, String by) {
+        int addressVersion = jdbc.sql("SELECT address_version FROM order_shipping_address WHERE order_id = ? AND is_current = 1")
+                .param(orderId).query(Integer.class).single();
+        String day = jdbc.sql("SELECT DATE_FORMAT(NOW(), '%Y%m%d')").query(String.class).single();
+        for (int attempt = 0; attempt < 5; attempt++) {
+            String no = "D" + day + "-" + String.format("%08d", random.nextInt(100_000_000));
+            try {
+                jdbc.sql("""
+                        INSERT INTO delivery (delivery_no, order_id, shipment_id, address_version, delivery_type, created_by, updated_by)
+                        VALUES (?, ?, ?, ?, 'DELIVERY_TYPE.NORMAL', ?, ?)""")
+                        .params(no, orderId, shipmentId, addressVersion, by, by).update();
+                return;
+            } catch (DuplicateKeyException e) {
+                // 배송번호가 겹쳤어요 → 다시 뽑기
+            }
+        }
+        throw new IllegalStateException("배송번호를 만들지 못했어요");
+    }
+
     // ================================================================ 출고 취소
 
     /** 체크한 출고들을 취소 (출고 완료 전만). 출고마다 별도 트랜잭션 */
@@ -397,7 +461,8 @@ public class AdminOrderService {
         return new BulkResult(ok, failed);
     }
 
-    private void cancelOne(ActiveAdmin admin, String shipmentNo, String reason) {
+    /** 출고 1건 취소 (부른 쪽 트랜잭션 안에서). 결제 전액 취소도 불러요 */
+    void cancelOne(ActiveAdmin admin, String shipmentNo, String reason) {
         String by = actor(admin);
         // 잠그는 순서: 주문 → 출고 (출고 지시와 같은 순서라 서로 기다리다 멈추지 않아요)
         Long orderId = jdbc.sql("SELECT order_id FROM shipment WHERE shipment_no = ?").param(shipmentNo).query(Long.class).optional()
@@ -417,9 +482,20 @@ public class AdminOrderService {
         List<Integer> seqs = jdbc.sql("""
                 SELECT order_item_seq FROM shipment_item WHERE shipment_id = ? AND status = 'SHIPMENT_ITEM_STATUS.WAITING' ORDER BY order_item_seq""")
                 .param(shipmentId).query(Integer.class).list();
-        jdbc.sql("""
-                UPDATE shipment SET status = 'SHIPMENT_STATUS.CANCELED', canceled_at = NOW(3), cancel_reason = ?, updated_by = ?
-                 WHERE shipment_id = ?""").params(reason, by, shipmentId).update();
+        // 배송을 "배송 취소"로 → T10이 출고를 같은 사유로 취소 → T17이 출고 상품을 "출고 취소"로 (IV-168)
+        Long deliveryId = jdbc.sql("SELECT delivery_id FROM delivery WHERE shipment_id = ? FOR UPDATE").param(shipmentId)
+                .query(Long.class).optional().orElse(null);
+        if (deliveryId != null) {
+            session.set(DbSession.DELIVERY_REASON, "출고 취소: " + reason);
+            jdbc.sql("""
+                    UPDATE delivery SET status = 'DELIVERY_STATUS.CANCELED', cancel_reason = ?, updated_by = ? WHERE delivery_id = ?""")
+                    .params(reason, by, deliveryId).update();
+        } else {
+            // 배송 행이 생기기 전(V21 이전)에 지시한 출고
+            jdbc.sql("""
+                    UPDATE shipment SET status = 'SHIPMENT_STATUS.CANCELED', canceled_at = NOW(3), cancel_reason = ?, updated_by = ?
+                     WHERE shipment_id = ?""").params(reason, by, shipmentId).update();
+        }
         if (!seqs.isEmpty()) {
             session.set(DbSession.ITEM_REASON_TYPE, "SHIPMENT_CANCEL");
             session.set(DbSession.ITEM_REASON, "출고 취소 " + shipmentNo + ": " + reason);
@@ -497,7 +573,7 @@ public class AdminOrderService {
 
     // ================================================================ 도우미
 
-    private static void require(ActiveAdmin admin, Set<String> roles, String message) {
+    static void require(ActiveAdmin admin, Set<String> roles, String message) {
         if (admin == null || !roles.contains(admin.roleCode())) throw new BusinessRuleException(message);
     }
 
@@ -519,14 +595,14 @@ public class AdminOrderService {
                 .param(orderId).query(Long.class).single() > 0;
     }
 
-    private static List<String> distinct(List<String> keys, String what) {
+    static List<String> distinct(List<String> keys, String what) {
         List<String> list = keys == null ? List.of() : keys.stream().filter(k -> k != null && !k.isBlank()).map(String::trim).distinct().toList();
         if (list.isEmpty()) throw new BusinessRuleException(what + "을 골라 주세요");
         if (list.size() > MAX_BULK) throw new BusinessRuleException("한 번에 " + MAX_BULK + "건까지 처리할 수 있어요");
         return list;
     }
 
-    private static String requiredReason(String reason, String name) {
+    static String requiredReason(String reason, String name) {
         String r = reason == null ? "" : reason.trim();
         if (r.isEmpty()) throw new BusinessRuleException(name + "를 적어 주세요");
         if (r.length() > 300) throw new BusinessRuleException(name + "는 300자까지예요");
@@ -534,7 +610,7 @@ public class AdminOrderService {
     }
 
     /** 트리거 메시지([T17] …)는 그대로 보여 주고, 나머지 DB 오류는 일반 문구로 */
-    private static String dbMessage(DataAccessException e, String fallback) {
+    static String dbMessage(DataAccessException e, String fallback) {
         String m = String.valueOf(e.getMostSpecificCause().getMessage());
         return m.matches("(?s).*\\[T\\d+\\].*") ? m.replaceAll("(?s).*(\\[T\\d+\\][^\\n]*).*", "$1") : fallback;
     }

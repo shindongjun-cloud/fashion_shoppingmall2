@@ -51,6 +51,10 @@ public class PaymentService {
             return new Actor("CUSTOMER", "CUSTOMER:" + memberId);
         }
 
+        public static Actor admin(long adminId) {
+            return new Actor("ADMIN", "ADMIN:" + adminId);
+        }
+
         public static Actor job() {
             return new Actor("JOB", "SYSTEM:JOB");
         }
@@ -267,6 +271,8 @@ public class PaymentService {
         String receipt = body.hasNonNull("receipt") ? text(body.get("receipt"), "url") : null;
         session.set(DbSession.PAYMENT_REASON_TYPE, status.equals("PAYMENT_STATUS.UNKNOWN") ? "PG_QUERY" : "APPROVED");
         session.set(DbSession.PAYMENT_ACTOR_TYPE, actor.type());
+        // 관리자가 바꾼 결제 상태는 이력 사유가 필수예요 (PM-62)
+        if ("ADMIN".equals(actor.type())) session.set(DbSession.PAYMENT_REASON, "관리자 결제 확인: 토스 조회 결과 반영");
         jdbc.sql("""
                 UPDATE payment SET status = 'PAYMENT_STATUS.DONE', pg_status = 'DONE', approved_at = ?, receipt_url = ?,
                        is_partial_cancelable = ?, last_pg_checked_at = NOW(3), updated_by = ?
@@ -534,6 +540,7 @@ public class PaymentService {
     private void setPaymentStatus(long paymentId, String status, String reasonType, String reason, Actor actor, String failCode) {
         session.set(DbSession.PAYMENT_REASON_TYPE, reasonType);
         if (reason != null) session.set(DbSession.PAYMENT_REASON, reason);
+        else if ("ADMIN".equals(actor.type())) session.set(DbSession.PAYMENT_REASON, "관리자 결제 확인: " + reasonType);
         session.set(DbSession.PAYMENT_ACTOR_TYPE, actor.type());
         jdbc.sql("UPDATE payment SET status = ?, unknown_at = IF(? = 'PAYMENT_STATUS.UNKNOWN', NOW(3), unknown_at), fail_code = COALESCE(?, fail_code), updated_by = ? WHERE payment_id = ?")
                 .params(status, status, failCode, actor.by(), paymentId).update();

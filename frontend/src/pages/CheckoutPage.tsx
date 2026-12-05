@@ -185,6 +185,7 @@ export default function CheckoutPage() {
           )}
           <p className="cart-total"><span>합계</span><strong>{formatPrice(total)}</strong></p>
 
+          <p className="hint small">배송 완료 7일 뒤 자동으로 구매 확정돼요. 교환·반품은 그 전에 신청해 주세요.</p>
           <details className="terms-box">
             <summary>{c.purchaseTerms.title}</summary>
             <p>{c.purchaseTerms.content}</p>
