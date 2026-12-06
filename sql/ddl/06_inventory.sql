@@ -1,5 +1,5 @@
 -- =====================================================================
--- 06_inventory.sql : 테이블 14개 · 213칸 (MySQL 8.4, 축소 설계)
+-- 06_inventory.sql : 테이블 14개 · 214칸 (MySQL 8.4, 축소 설계)
 -- 설계: docs/design/reduced/06-inventory.md
 -- 이 파일은 sql/gen/generate.js가 만듭니다. 직접 고치지 말고 문서·spec을 고친 뒤 다시 만드세요.
 -- FK는 90_foreign_keys.sql, 트리거는 91_triggers.sql에 있습니다.
@@ -220,7 +220,7 @@ CREATE TABLE receipt_item (
   CONSTRAINT ck_receipt_item_po_pair CHECK ((purchase_order_id IS NULL) = (purchase_order_item_seq IS NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='입고 품목';
 
--- 출고 (20칸)
+-- 출고 (21칸)
 CREATE TABLE shipment (
   shipment_id                      BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '출고ID: 상자 1개. (출고ID, 주문ID)도 UK. 배송과 1:1',
   shipment_no                      VARCHAR(30) NOT NULL COMMENT '출고번호: 포장 라벨',
@@ -235,6 +235,7 @@ CREATE TABLE shipment (
   packed_at                        DATETIME(3) NULL COMMENT '포장 완료 일시: 상자를 봉한 때',
   packing_photo_url                VARCHAR(1000) NULL COMMENT '포장 사진 파일 주소: 봉하기 직전 사진. 반품 때 원래 하자인지 증명(검증 필요). 포장 완료 이후 필수, 비공개',
   packing_photo_delete_due_date    DATE NULL COMMENT '포장 사진 파기 예정 일자: 출고일 + 4개월. 분쟁 중이면 미뤄요',
+  packing_photo_destroyed_at       DATETIME(3) NULL COMMENT '포장 사진 파기 일시: 파기 작업이 파일을 지운 때. 있으면 사진 주소가 비어 있어요',
   shipped_at                       DATETIME(3) NULL COMMENT '출고 일시: 택배 집하 = 배송의 집하 일시(한 곳에서만 씀). 이때 예약 확정 + 원장 출고',
   canceled_at                      DATETIME(3) NULL COMMENT '출고 취소 일시: 출고 완료 전에만',
   cancel_reason                    VARCHAR(300) NULL COMMENT '출고 취소 사유: 취소면 필수',
@@ -247,6 +248,7 @@ CREATE TABLE shipment (
   UNIQUE KEY uk_shipment_2 (shipment_id, order_id) /* 출고 상품 복합 FK 대상(합포장 금지) */,
   KEY ix_shipment_1 (order_id),
   KEY ix_shipment_2 (status),
+  KEY ix_shipment_3 (packing_photo_delete_due_date),
   CONSTRAINT ck_shipment_shipment_type_grp CHECK (shipment_type IS NULL OR LEFT(shipment_type, 14) = 'DELIVERY_TYPE.'),
   CONSTRAINT ck_shipment_return_back_reason_type_grp CHECK (return_back_reason_type IS NULL OR LEFT(return_back_reason_type, 24) = 'RETURN_BACK_REASON_TYPE.'),
   CONSTRAINT ck_shipment_box_size_type_grp CHECK (box_size_type IS NULL OR LEFT(box_size_type, 14) = 'BOX_SIZE_TYPE.'),
@@ -254,7 +256,8 @@ CREATE TABLE shipment (
   CONSTRAINT ck_shipment_status_grp CHECK (status IS NULL OR LEFT(status, 16) = 'SHIPMENT_STATUS.'),
   CONSTRAINT ck_shipment_original CHECK ((shipment_type = 'DELIVERY_TYPE.NORMAL') = (original_shipment_id IS NULL)) /* IV-69 */,
   CONSTRAINT ck_shipment_back_reason CHECK ((shipment_type = 'DELIVERY_TYPE.RETURN_BOUNCE') = (return_back_reason_type IS NOT NULL)),
-  CONSTRAINT ck_shipment_photo CHECK (status NOT IN ('SHIPMENT_STATUS.PACKED','SHIPMENT_STATUS.SHIPPED') OR (packed_at IS NOT NULL AND packing_photo_url IS NOT NULL)) /* IV-76 */,
+  CONSTRAINT ck_shipment_photo CHECK (status NOT IN ('SHIPMENT_STATUS.PACKED','SHIPMENT_STATUS.SHIPPED') OR (packed_at IS NOT NULL AND (packing_photo_url IS NOT NULL OR packing_photo_destroyed_at IS NOT NULL))) /* IV-76, IV-80 */,
+  CONSTRAINT ck_shipment_photo_destroyed CHECK (packing_photo_destroyed_at IS NULL OR packing_photo_url IS NULL) /* IV-80 */,
   CONSTRAINT ck_shipment_time_order CHECK ((packed_at IS NULL OR packed_at >= created_at) AND (shipped_at IS NULL OR (packed_at IS NOT NULL AND shipped_at >= packed_at))) /* IV-77 */,
   CONSTRAINT ck_shipment_shipped CHECK ((status = 'SHIPMENT_STATUS.SHIPPED') = (shipped_at IS NOT NULL)) /* IV-78 출고 일시 = 집하 */,
   CONSTRAINT ck_shipment_canceled CHECK (status <> 'SHIPMENT_STATUS.CANCELED' OR (canceled_at IS NOT NULL AND cancel_reason IS NOT NULL AND shipped_at IS NULL))

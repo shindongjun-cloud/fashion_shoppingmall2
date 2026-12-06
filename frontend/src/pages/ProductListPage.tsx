@@ -15,19 +15,20 @@ export default function ProductListPage() {
   const [params, setParams] = useSearchParams()
   const sort = (SORTS.some((s) => s.value === params.get('sort')) ? params.get('sort') : 'new') as Sort
   const page = Math.max(1, Number(params.get('page')) || 1)
+  const keyword = (params.get('q') ?? '').trim()
 
   const [data, setData] = useState<Page<ProductCard> | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const key = `${code}|${sort}|${page}`
+  const key = `${code}|${keyword}|${sort}|${page}`
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
 
   useEffect(() => {
     const ctrl = new AbortController()   // 빠르게 바꿀 때 늦게 온 옛 응답이 덮어쓰지 않게
-    fetchProducts({ category: code, sort, page }, ctrl.signal)
+    fetchProducts({ category: code, q: keyword || undefined, sort, page }, ctrl.signal)
       .then((d) => { setData(d); setError(null); setLoadedKey(key) })
       .catch((e: Error) => { if (!ctrl.signal.aborted) { setError(e.message); setLoadedKey(key) } })
     return () => ctrl.abort()
-  }, [code, sort, page, key])
+  }, [code, keyword, sort, page, key])
 
   // 화면 제목: 소분류면 "Outer > 코트", 대분류면 "Outer"
   const top = categories.find((t) => t.code === code || t.children.some((c) => c.code === code))
@@ -46,7 +47,7 @@ export default function ProductListPage() {
     <>
       <div className="list-head">
         <h1>
-          {!code ? '전체 상품' : top ? (
+          {keyword ? <>‘{keyword}’ 검색 결과</> : !code ? '전체 상품' : top ? (
             <>{leaf ? <><Link to={`/category/${top.code}`}>{top.name}</Link> <span className="crumb">›</span> {leaf.name}</> : top.name}</>
           ) : code}
           {data && !loading && <span className="count">{data.total.toLocaleString('ko-KR')}개</span>}

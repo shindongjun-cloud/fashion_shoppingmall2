@@ -1,5 +1,5 @@
 -- =====================================================================
--- 05_delivery.sql : 테이블 5개 · 90칸 (MySQL 8.4, 축소 설계)
+-- 05_delivery.sql : 테이블 5개 · 91칸 (MySQL 8.4, 축소 설계)
 -- 설계: docs/design/reduced/05-delivery.md
 -- 이 파일은 sql/gen/generate.js가 만듭니다. 직접 고치지 말고 문서·spec을 고친 뒤 다시 만드세요.
 -- FK는 90_foreign_keys.sql, 트리거는 91_triggers.sql에 있습니다.
@@ -47,7 +47,7 @@ CREATE TABLE delivery_zone (
   CONSTRAINT ck_delivery_zone_zip CHECK (REGEXP_LIKE(zip_code_from, '^[0-9]{5}$') AND REGEXP_LIKE(zip_code_to, '^[0-9]{5}$') AND zip_code_from <= zip_code_to) /* DL-17 */
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='배송 구역';
 
--- 배송 (21칸)
+-- 배송 (22칸)
 CREATE TABLE delivery (
   delivery_id                      BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '배송ID: (배송ID, 주문ID)도 UK(메모·회수가 복합 FK로 가리켜요)',
   delivery_no                      VARCHAR(30) NOT NULL COMMENT '배송번호: 고객 문의·관리자 화면용',
@@ -58,6 +58,7 @@ CREATE TABLE delivery (
   original_delivery_id             BIGINT UNSIGNED NULL COMMENT '원래 배송ID: 재발송·교환이면 처음 배송(같은 주문)',
   carrier_code                     VARCHAR(71) NULL COMMENT '택배사 코드: 공통 코드 "택배사"',
   tracking_no                      VARCHAR(30) NULL COMMENT '송장번호: (택배사, 송장번호) UK. 집하 전에 꼭 있어야 해요. 다시 뽑으면 덮어쓰고 이전 번호는 상태 이력 사유에 남겨요',
+  tracking_registered_at           DATETIME(3) NULL COMMENT '송장 등록 일시: 마지막으로 송장번호를 넣은 때. 집하 확인 기한(+1영업일)의 기준',
   status                           VARCHAR(71) NOT NULL DEFAULT 'DELIVERY_STATUS.WAITING' COMMENT '배송 상태: 배송 대기, 집하 완료, 이동 중, 배송 출발, 배송 완료, 반송, 분실, 배송 취소',
   picked_up_at                     DATETIME(3) NULL COMMENT '집하 일시: 택배사가 가져간 때 = 출고 완료 일시(재고 차감 기준)',
   delivered_at                     DATETIME(3) NULL COMMENT '배송 완료 일시: 반품 기한 기준. 주문 상품의 배송 완료 일시와 같은 값(트리거)',

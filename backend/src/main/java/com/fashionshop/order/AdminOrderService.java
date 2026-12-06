@@ -75,14 +75,14 @@ public class AdminOrderService {
                 SELECT
                   (SELECT COUNT(*) FROM orders o WHERE %s AND NOT %s) AS to_prepare,
                   (SELECT COUNT(*) FROM orders o WHERE %s AND %s) AS on_hold,
-                  (SELECT COUNT(*) FROM shipment s WHERE s.shipment_type = 'DELIVERY_TYPE.NORMAL' AND s.status IN (%s)) AS waiting,
+                  (SELECT COUNT(*) FROM shipment s WHERE s.status IN (%s)) AS waiting,
                   (SELECT COUNT(DISTINCT oi.order_id) FROM order_item oi
                     WHERE oi.status IN ('ORDER_ITEM_STATUS.PAID', 'ORDER_ITEM_STATUS.PREPARING') AND oi.ship_due_date = CURDATE()) AS due_today,
                   (SELECT COUNT(DISTINCT oi.order_id) FROM order_item oi
                     WHERE oi.status IN ('ORDER_ITEM_STATUS.PAID', 'ORDER_ITEM_STATUS.PREPARING') AND oi.ship_due_date < CURDATE()) AS overdue,
                   (SELECT COUNT(*) FROM payment p WHERE p.status = 'PAYMENT_STATUS.UNKNOWN') AS unknown_pay,
-                  (SELECT COUNT(*) FROM delivery d WHERE d.delivery_type = 'DELIVERY_TYPE.NORMAL' AND d.status IN (%s)) AS shipping,
-                  (SELECT COUNT(*) FROM delivery d WHERE d.delivery_type = 'DELIVERY_TYPE.NORMAL' AND %s) AS delivery_issue"""
+                  (SELECT COUNT(*) FROM delivery d WHERE d.status IN (%s)) AS shipping,
+                  (SELECT COUNT(*) FROM delivery d WHERE %s) AS delivery_issue"""
                 .formatted(TO_PREPARE, OPEN_HOLD, TO_PREPARE, OPEN_HOLD, ACTIVE_SHIPMENT, IN_DELIVERY, deliveryIssue()))
                 .query((rs, i) -> new Dashboard(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8)))
                 .single();
@@ -254,7 +254,7 @@ public class AdminOrderService {
     public record WaitingRow(String shipmentNo, String shipmentStatus, String round, LocalDateTime instructedAt, String orderNo,
                              LocalDateTime paidAt, String ordererName, String recipientName, String orderName, int quantity,
                              long finalAmount, LocalDate shipDueDate, String locationName,
-                             String deliveryNo, String trackingNo, int pickedCount, String boxSize, boolean addressChanged) {
+                             String deliveryNo, String trackingNo, int pickedCount, String boxSize, boolean addressChanged, String shipmentType) {
     }
 
     @Transactional(readOnly = true)
@@ -268,7 +268,7 @@ public class AdminOrderService {
                   JOIN order_shipping_address sa ON sa.order_id = o.order_id AND sa.is_current = 1
                   JOIN stock_location l ON l.stock_location_id = s.ship_from_location_id
                   LEFT JOIN delivery d ON d.shipment_id = s.shipment_id
-                 WHERE s.shipment_type = 'DELIVERY_TYPE.NORMAL' AND s.status IN (%s)""".formatted(ACTIVE_SHIPMENT) + k.sql();
+                 WHERE s.status IN (%s)""".formatted(ACTIVE_SHIPMENT) + k.sql();
         long total = jdbc.sql("SELECT COUNT(*) " + from).params(k.params()).query(Long.class).single();
         String order = switch (s.sort() == null ? "" : s.sort()) {
             case "INSTRUCTED_DESC" -> "s.created_at DESC, s.shipment_id DESC";
@@ -290,7 +290,7 @@ public class AdminOrderService {
                          WHERE si.shipment_id = s.shipment_id) AS ship_due,
                        (SELECT COUNT(*) FROM shipment_item si WHERE si.shipment_id = s.shipment_id AND si.status = 'SHIPMENT_ITEM_STATUS.WAITING'
                            AND si.picked_at IS NOT NULL) AS picked,
-                       d.delivery_no, d.tracking_no, s.box_size_type, (d.address_version <> sa.address_version) AS address_changed
+                       d.delivery_no, d.tracking_no, s.box_size_type, (d.address_version <> sa.address_version) AS address_changed, s.shipment_type
                 """ + from + " ORDER BY " + order + " LIMIT ? OFFSET ?")
                 .params(params)
                 .query((rs, i) -> new WaitingRow(rs.getString("shipment_no"), code(rs.getString("status")), code(rs.getString("instruction_round_type")),
@@ -299,9 +299,14 @@ public class AdminOrderService {
                         rs.getInt("qty"), rs.getLong("final_payment_amount"),
                         rs.getDate("ship_due") == null ? null : rs.getDate("ship_due").toLocalDate(), rs.getString("location_name"),
                         rs.getString("delivery_no"), rs.getString("tracking_no"), rs.getInt("picked"), code(rs.getString("box_size_type")),
-                        rs.getBoolean("address_changed")))
+                        rs.getBoolean("address_changed"), code(rs.getString("shipment_type"))))
                 .list();
         return page(rows, s, total);
+    }
+
+    /** 지금 오전·오후 출고 회차 */
+    String currentRound() {
+        return jdbc.sql("SELECT IF(HOUR(NOW()) < ?, 'INSTRUCTION_ROUND_TYPE.AM', 'INSTRUCTION_ROUND_TYPE.PM')").param(PM_ROUND_FROM_HOUR).query(String.class).single();
     }
 
     /** 'SHIPMENT_STATUS.PICKING' → 'PICKING' */
@@ -403,14 +408,20 @@ public class AdminOrderService {
 
     /** 출고번호 "S" + 날짜 + 무작위 8자리 (순서대로 매기면 하루 출고량을 짐작할 수 있어서) */
     private String insertShipment(long orderId, long locationId, String round, String by) {
+        return insertShipment(orderId, locationId, round, by, "DELIVERY_TYPE.NORMAL", null, null);
+    }
+
+    /** 출고 만들기 (일반·교환·반품 반송). 일반이 아니면 원래 출고ID 필수, 반송이면 반송 사유 필수(CHECK) */
+    String insertShipment(long orderId, long locationId, String round, String by, String type, Long originalShipmentId, String backReasonType) {
         String day = jdbc.sql("SELECT DATE_FORMAT(NOW(), '%Y%m%d')").query(String.class).single();
         for (int attempt = 0; attempt < 5; attempt++) {
             String no = "S" + day + "-" + String.format("%08d", random.nextInt(100_000_000));
             try {
                 jdbc.sql("""
-                        INSERT INTO shipment (shipment_no, order_id, shipment_type, ship_from_location_id, instruction_round_type, created_by, updated_by)
-                        VALUES (?, ?, 'DELIVERY_TYPE.NORMAL', ?, ?, ?, ?)""")
-                        .params(no, orderId, locationId, round, by, by).update();
+                        INSERT INTO shipment (shipment_no, order_id, shipment_type, return_back_reason_type, original_shipment_id, ship_from_location_id,
+                                              instruction_round_type, created_by, updated_by)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""")
+                        .params(no, orderId, type, backReasonType, originalShipmentId, locationId, round, by, by).update();
                 return no;
             } catch (DuplicateKeyException e) {
                 // 출고번호가 겹쳤어요 → 다시 뽑기
@@ -421,6 +432,11 @@ public class AdminOrderService {
 
     /** 출고 1 : 배송 1. 출고 지시 때 "배송 대기"로 함께 만들어요(그때의 현재 배송지 버전). 배송번호 "D" + 날짜 + 무작위 8자리 */
     private void insertDelivery(long orderId, long shipmentId, String by) {
+        insertDelivery(orderId, shipmentId, by, "DELIVERY_TYPE.NORMAL", null);
+    }
+
+    /** 배송 만들기 (출고 구분과 같은 구분). 교환·재발송이면 원래 배송ID 필수(CHECK) */
+    String insertDelivery(long orderId, long shipmentId, String by, String type, Long originalDeliveryId) {
         int addressVersion = jdbc.sql("SELECT address_version FROM order_shipping_address WHERE order_id = ? AND is_current = 1")
                 .param(orderId).query(Integer.class).single();
         String day = jdbc.sql("SELECT DATE_FORMAT(NOW(), '%Y%m%d')").query(String.class).single();
@@ -428,10 +444,10 @@ public class AdminOrderService {
             String no = "D" + day + "-" + String.format("%08d", random.nextInt(100_000_000));
             try {
                 jdbc.sql("""
-                        INSERT INTO delivery (delivery_no, order_id, shipment_id, address_version, delivery_type, created_by, updated_by)
-                        VALUES (?, ?, ?, ?, 'DELIVERY_TYPE.NORMAL', ?, ?)""")
-                        .params(no, orderId, shipmentId, addressVersion, by, by).update();
-                return;
+                        INSERT INTO delivery (delivery_no, order_id, shipment_id, address_version, delivery_type, original_delivery_id, created_by, updated_by)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""")
+                        .params(no, orderId, shipmentId, addressVersion, type, originalDeliveryId, by, by).update();
+                return no;
             } catch (DuplicateKeyException e) {
                 // 배송번호가 겹쳤어요 → 다시 뽑기
             }
@@ -471,7 +487,8 @@ public class AdminOrderService {
         var s = jdbc.sql("SELECT shipment_id, status, shipment_type FROM shipment WHERE shipment_no = ? FOR UPDATE").param(shipmentNo)
                 .query((rs, i) -> new Object[] { rs.getLong(1), rs.getString(2), rs.getString(3) }).single();
         long shipmentId = (long) s[0];
-        if (!"DELIVERY_TYPE.NORMAL".equals(s[2])) throw new BusinessRuleException("일반 출고만 여기서 취소할 수 있어요");
+        boolean resend = "DELIVERY_TYPE.RESEND".equals(s[2]);
+        if (!"DELIVERY_TYPE.NORMAL".equals(s[2]) && !resend) throw new BusinessRuleException("일반·재발송 출고만 여기서 취소할 수 있어요");
         switch ((String) s[1]) {
             case "SHIPMENT_STATUS.INSTRUCTED", "SHIPMENT_STATUS.PICKING", "SHIPMENT_STATUS.PACKED" -> { }
             case "SHIPMENT_STATUS.SHIPPED" -> throw new BusinessRuleException("이미 출고 완료(택배 집하)된 출고예요. 취소 대신 반품으로 처리해요");
@@ -495,6 +512,15 @@ public class AdminOrderService {
             jdbc.sql("""
                     UPDATE shipment SET status = 'SHIPMENT_STATUS.CANCELED', canceled_at = NOW(3), cancel_reason = ?, updated_by = ?
                      WHERE shipment_id = ?""").params(reason, by, shipmentId).update();
+        }
+        if (resend) {
+            // 재발송: 주문 상품은 "배송 중(분실)" 그대로. 재발송용 재고 예약만 풀어요 → 분실·반송 화면에서 다시 재발송·분실 환불을 골라요
+            jdbc.sql("""
+                    UPDATE stock_reservation r JOIN shipment_item si ON si.stock_reservation_id = r.stock_reservation_id
+                       SET r.status = 'RESERVATION_STATUS.RELEASED', r.release_reason_type = 'RESERVATION_RELEASE_REASON_TYPE.ADMIN', r.updated_by = ?
+                     WHERE si.shipment_id = ? AND r.reservation_purpose_type = 'RESERVATION_PURPOSE_TYPE.RESEND'
+                       AND r.status = 'RESERVATION_STATUS.RESERVED'""").params(by, shipmentId).update();
+            return;
         }
         if (!seqs.isEmpty()) {
             session.set(DbSession.ITEM_REASON_TYPE, "SHIPMENT_CANCEL");

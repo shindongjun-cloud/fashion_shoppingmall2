@@ -85,9 +85,15 @@ export default function CartPage() {
             <p className="cart-total"><span>합계</span><strong>{formatPrice(cart.selectedTotal)}</strong></p>
             <button type="button" className="btn-main" disabled={busy || cart.selectedCount === 0}
                     onClick={() => navigate(me ? '/checkout' : '/login?next=/checkout')}>
-              {cart.selectedCount === 0 ? '주문할 상품을 골라 주세요' : '주문하기'}
+              {cart.selectedCount === 0 ? '주문할 상품을 골라 주세요' : me ? '주문하기' : '로그인하고 주문하기'}
             </button>
-            {!me && <p className="hint small">주문은 로그인한 뒤에 할 수 있어요. (비회원 주문은 준비 중)</p>}
+            {!me && (
+              <>
+                <button type="button" className="btn-sub" disabled={busy || cart.selectedCount === 0}
+                        onClick={() => navigate('/guest/checkout')}>비회원으로 주문하기</button>
+                <p className="hint small">비회원 주문은 쿠폰·적립금을 쓸 수 없어요. 주문번호와 조회 비밀번호로 주문을 확인해요.</p>
+              </>
+            )}
             {lines.some((l) => l.selected && l.state !== 'OK') && (
               <p className="hint small">품절·재고 부족·수량 초과 줄은 고친 뒤에 주문할 수 있어요.</p>
             )}
@@ -121,6 +127,7 @@ function Line({ line: l, busy, run, update, remove }: LineProps) {
         <Link to={`/products/${l.productCode}?color=${l.colorCode}`} className="cart-name">{l.productName}</Link>
         <p className="cart-option">{l.colorName} / {l.sizeName}</p>
         {l.price !== null && <p className="cart-unit">{formatPrice(l.price)}</p>}
+        {l.agentName && <p className="cart-agent">{l.agentName} 에이전트가 담음 · 수량을 고치면 내가 관리하는 상품이 돼요</p>}
         {l.message && <p className={`cart-msg ${l.state === 'OVER_LIMIT' || l.state === 'LOW_STOCK' ? 'warn' : 'bad'}`}>{l.message}</p>}
       </div>
       <div className="cart-qty">

@@ -7,7 +7,7 @@ import { BulkResultBox, DueBadge, ListTools, Pager, ReasonDialog, SearchPanel } 
 import { ORDER_KEYWORDS, shortDt, useOrderQuery, won, type KeywordOption } from './orderQuery'
 import { useAdmin } from './useAdmin'
 import { PaymentCancelDialog } from './PaymentCancelDialog'
-import { CANCEL_ROLES } from '../api/adminOrder'
+import { CANCEL_ROLES, SHIP_TYPE_LABEL } from '../api/adminOrder'
 
 const SHIP_ROLES = ['SUPER', 'WAREHOUSE']
 const STATUS: Record<WaitingRow['shipmentStatus'], string> = { INSTRUCTED: '출고 지시', PICKING: '피킹 중', PACKED: '포장 완료' }
@@ -144,7 +144,7 @@ export default function AdminWaitingPage() {
               <tr className={checked.has(r.shipmentNo) ? 'open' : ''}>
                 <td className="chk"><input type="checkbox" checked={checked.has(r.shipmentNo)} onChange={() => toggle(r.shipmentNo)} aria-label={`${r.shipmentNo} 선택`} /></td>
                 <td>{shortDt(r.instructedAt)}{r.round && <><br /><small className="admin-muted">{ROUND[r.round]} 회차</small></>}</td>
-                <td className="mono">{r.shipmentNo}<br /><small className="admin-muted">{r.locationName}</small></td>
+                <td className="mono">{r.shipmentNo}{SHIP_TYPE_LABEL[r.shipmentType] && <span className="type-badge">{SHIP_TYPE_LABEL[r.shipmentType]}</span>}<br /><small className="admin-muted">{r.locationName}</small></td>
                 <td>
                   <span className={`ship-status ship-${r.shipmentStatus.toLowerCase()}`}>{STATUS[r.shipmentStatus]}</span>
                   {r.shipmentStatus !== 'PACKED' && <><br /><small className="admin-muted">피킹 {r.pickedCount}/{r.quantity}</small></>}

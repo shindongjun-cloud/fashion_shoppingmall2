@@ -121,6 +121,38 @@ public class AuthController {
         return sessions.me(principal.memberId());
     }
 
+    // ---------------------------------------------------------------- 탈퇴 (신청·철회·내 상태)
+
+    public record WithdrawRequest(String reasonType, String reason) {
+    }
+
+    /** 진행 중인 내 탈퇴 (없으면 빈 응답) */
+    @GetMapping("/api/me/withdrawal")
+    public ResponseEntity<CustomerAccountService.MyWithdrawal> myWithdrawal(@AuthenticationPrincipal CustomerAuthFilter.CustomerPrincipal principal) {
+        var w = accounts.myWithdrawal(principal.memberId());
+        return w == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(w);
+    }
+
+    /** 탈퇴 신청: 진행 중인 주문·환불이 있으면 보류, 없으면 유예 7일 (C-51) */
+    @PostMapping("/api/me/withdrawal")
+    public CustomerAccountService.MyWithdrawal requestWithdrawal(@AuthenticationPrincipal CustomerAuthFilter.CustomerPrincipal principal,
+                                                                 @RequestBody WithdrawRequest req) {
+        if (req == null || req.reasonType() == null || !java.util.Set.of("PRODUCT", "DELIVERY", "LOW_USE", "PRIVACY", "ETC").contains(req.reasonType())) {
+            throw new com.fashionshop.common.error.BusinessRuleException("탈퇴 사유를 골라 주세요");
+        }
+        String reason = req.reason() == null || req.reason().isBlank() ? null : req.reason().strip();
+        if (reason != null && reason.length() > 500) reason = reason.substring(0, 500);
+        accounts.requestWithdrawal(principal.memberId(), req.reasonType(), reason);
+        return accounts.myWithdrawal(principal.memberId());
+    }
+
+    /** 탈퇴 철회 (보류·유예 중에만) */
+    @PostMapping("/api/me/withdrawal/cancel")
+    public ResponseEntity<Void> cancelWithdrawal(@AuthenticationPrincipal CustomerAuthFilter.CustomerPrincipal principal) {
+        accounts.cancelWithdrawal(principal.memberId());
+        return ResponseEntity.noContent().build();
+    }
+
     private ResponseEntity<CustomerSessionService.Me> withSession(LoginResult r) {
         return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, cookie(r.token(), r.cookieMaxAgeSeconds()).toString())
                 .body(sessions.me(r.memberId()));

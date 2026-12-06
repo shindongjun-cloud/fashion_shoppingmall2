@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
-import { abandonOrder, confirmOrder, fetchOrder, REFUND_STATUS_LABEL, reportNotReceived, formatDateTime, ITEM_STATUS_LABEL, ORDER_STATUS_LABEL, type OrderDetail } from '../api/order'
+import { useAuth } from '../auth/AuthContext'
+import { abandonOrder, confirmOrder, fetchOrder, guestLogout, REFUND_STATUS_LABEL, reportNotReceived, formatDateTime, ITEM_STATUS_LABEL, ORDER_STATUS_LABEL, type OrderDetail } from '../api/order'
 import { formatPrice } from '../api/product'
+import ClaimSection from './ClaimSection'
 
 // 주문 상세: 상품(주문 당시 이름·가격 그대로), 금액, 배송지, 결제 정보. 결제 대기면 남은 시간과 "주문 취소"
 export default function OrderDetailPage() {
   const { orderNo = '' } = useParams()
   const [params] = useSearchParams()
   const navigate = useNavigate()
+  const { me } = useAuth()
+  const guest = me === null   // 로그인하지 않았는데 주문이 보이면 비회원 조회(결제) 세션이에요
   const [order, setOrder] = useState<OrderDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -16,13 +20,16 @@ export default function OrderDetailPage() {
   const [detail, setDetail] = useState('')
 
   const load = () => fetchOrder(orderNo).then(setOrder).catch((e) => {
-    if (e instanceof ApiError && e.message === 'LOGIN') navigate(`/login?next=/orders/${orderNo}`, { replace: true })
+    if (e instanceof ApiError && e.message === 'LOGIN') {
+      // 비회원은 주문 조회(주문번호 + 조회 비밀번호)로, 회원은 로그인으로
+      navigate(me === null ? `/guest/lookup?orderNo=${encodeURIComponent(orderNo)}` : `/login?next=/orders/${orderNo}`, { replace: true })
+    }
     else setError(e instanceof ApiError ? e.message : '주문을 불러오지 못했어요')
   })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [orderNo])
 
-  if (error) return <div className="form-error"><p>{error}</p><p><Link to="/orders">주문 내역</Link></p></div>
+  if (error) return <div className="form-error"><p>{error}</p><p><Link to={guest ? '/guest/lookup' : '/orders'}>{guest ? '비회원 주문 조회' : '주문 내역'}</Link></p></div>
   if (!order) return <p className="hint">불러오는 중…</p>
   const o = order
 
@@ -74,6 +81,9 @@ export default function OrderDetailPage() {
             <dt>상품 금액</dt><dd>{formatPrice(o.itemsTotal)}</dd>
             <dt>배송비</dt><dd>{o.shippingFee === 0 ? '무료' : formatPrice(o.shippingFee)}</dd>
             {o.surchargeFee > 0 && <><dt>지역 추가 배송비</dt><dd>{formatPrice(o.surchargeFee)}</dd></>}
+            {o.couponDiscount > 0 && <><dt>쿠폰 할인</dt><dd>-{formatPrice(o.couponDiscount)}</dd></>}
+            {o.pointUsed > 0 && <><dt>적립금 사용</dt><dd>-{formatPrice(o.pointUsed)}</dd></>}
+            {o.shippingDiscount > 0 && <><dt>배송비 쿠폰</dt><dd>-{formatPrice(o.shippingDiscount)}</dd></>}
             <dt><strong>합계</strong></dt><dd><strong>{formatPrice(o.finalAmount)}</strong></dd>
           </dl>
           {o.payment && o.payment.status === 'DONE' && (
@@ -130,6 +140,8 @@ export default function OrderDetailPage() {
         </div>
       </div>
 
+      {o.status !== 'PENDING' && o.status !== 'EXPIRED' && <ClaimSection orderNo={o.orderNo} onChanged={() => { void load() }} />}
+
       {o.status === 'PENDING' && (
         <div className="row-buttons">
           <Link to="/checkout" className="btn-main">다시 결제하기</Link>
@@ -140,7 +152,12 @@ export default function OrderDetailPage() {
           }}>주문 취소</button>
         </div>
       )}
-      <p><Link to="/orders">← 주문 내역</Link></p>
+      {guest ? (
+        <p className="row-buttons">
+          <span className="hint">비회원 주문을 보고 있어요. 공용 컴퓨터라면 다 본 뒤 조회를 끝내 주세요.</span>
+          <button type="button" className="btn-sub" onClick={async () => { await guestLogout().catch(() => null); navigate('/', { replace: true }) }}>조회 끝내기</button>
+        </p>
+      ) : <p><Link to="/orders">← 주문 내역</Link></p>}
     </section>
   )
 }

@@ -20,6 +20,7 @@ export type CartLine = {
   state: LineState
   message: string | null
   lineTotal: number
+  agentName?: string | null   // AI 에이전트가 담았고 아직 그 에이전트가 관리하는 줄
 }
 
 export type CartView = { lines: CartLine[]; selectedCount: number; selectedTotal: number; totalQuantity: number }

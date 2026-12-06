@@ -55,9 +55,10 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
 
 export const fetchCategories = (signal?: AbortSignal) => getJson<CategoryNode[]>('/api/categories', signal)
 
-export function fetchProducts(params: { category?: string; sort: Sort; page: number }, signal?: AbortSignal) {
+export function fetchProducts(params: { category?: string; q?: string; sort: Sort; page: number }, signal?: AbortSignal) {
   const q = new URLSearchParams({ sort: params.sort, page: String(params.page) })
   if (params.category) q.set('category', params.category)
+  if (params.q) q.set('q', params.q)
   return getJson<Page<ProductCard>>(`/api/products?${q}`, signal)
 }
 

@@ -68,7 +68,23 @@ public class OrderNotifier {
         return true;
     }
 
+    /**
+     * 클레임 알림을 대기로 남겨요 (호출하는 쪽 거래 안). template:
+     * CLAIM_RECEIVED(접수) / PICKUP_REGISTERED(회수 접수) / RETURN_REJECTED(반품 거절, 이의 기한 = 발송 + 7일) / REFUND_DONE(환불 완료) / EXCHANGE_SHIPPED(교환품 발송)
+     */
+    public void claim(long orderId, long claimId, String template, String by) {
+        String type = switch (template) {
+            case "EXCHANGE_SHIPPED" -> "NOTIFICATION_TYPE.SHIPPED";
+            default -> "NOTIFICATION_TYPE." + template;
+        };
+        record(orderId, type, template, null, by, claimId);
+    }
+
     private void record(long orderId, String type, String template, LocalDate baseDate, String by) {
+        record(orderId, type, template, baseDate, by, null);
+    }
+
+    private void record(long orderId, String type, String template, LocalDate baseDate, String by, Long claimId) {
         Map<String, Object> o = jdbc.sql("""
                 SELECT o.customer_id, oo.orderer_email_masked, oo.orderer_email_encrypted IS NULL AS no_email
                   FROM orders o JOIN order_orderer oo ON oo.order_id = o.order_id WHERE o.order_id = ?""")
@@ -77,9 +93,9 @@ public class OrderNotifier {
         boolean noEmail = masked == null || ((Number) o.get("no_email")).intValue() == 1;
         jdbc.sql("""
                 INSERT INTO member_notification (customer_id, notification_type, channel_type, recipient_masked, template_code, order_id,
-                                                 notice_base_date, status, fail_reason, created_by, updated_by)
-                VALUES (?, ?, 'NOTIFICATION_CHANNEL_TYPE.EMAIL', ?, ?, ?, ?, ?, ?, ?, ?)""")
-                .params(o.get("customer_id"), type, noEmail ? "(이메일 없음)" : masked, template, orderId, baseDate,
+                                                 claim_id, notice_base_date, status, fail_reason, created_by, updated_by)
+                VALUES (?, ?, 'NOTIFICATION_CHANNEL_TYPE.EMAIL', ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
+                .params(o.get("customer_id"), type, noEmail ? "(이메일 없음)" : masked, template, orderId, claimId, baseDate,
                         noEmail ? "NOTIFICATION_STATUS.FAILED" : "NOTIFICATION_STATUS.PENDING", noEmail ? "주문자 이메일이 없어요" : null, by, by)
                 .update();
     }
@@ -91,7 +107,7 @@ public class OrderNotifier {
     public int dispatchPending(String by) {
         List<Long> ids = jdbc.sql("""
                 SELECT member_notification_id FROM member_notification
-                 WHERE status = 'NOTIFICATION_STATUS.PENDING' AND template_code IN ('ORDER_DELIVERED', 'ORDER_CONFIRM_SOON')
+                 WHERE status = 'NOTIFICATION_STATUS.PENDING' AND template_code IN ('ORDER_DELIVERED', 'ORDER_CONFIRM_SOON', 'CLAIM_RECEIVED', 'PICKUP_REGISTERED', 'RETURN_REJECTED', 'REFUND_DONE', 'EXCHANGE_SHIPPED')
                  ORDER BY member_notification_id LIMIT 200""").query(Long.class).list();
         int done = 0;
         for (long id : ids) {
@@ -107,20 +123,48 @@ public class OrderNotifier {
 
     private boolean dispatchOne(long id, String by) {
         Map<String, Object> n = jdbc.sql("""
-                SELECT n.order_id, n.template_code, n.notice_base_date, n.notification_type, o.order_no, oo.orderer_email_encrypted
+                SELECT n.order_id, n.template_code, n.notice_base_date, n.notification_type, o.order_no, oo.orderer_email_encrypted, c.claim_no,
+                       n.created_at
                   FROM member_notification n JOIN orders o ON o.order_id = n.order_id JOIN order_orderer oo ON oo.order_id = n.order_id
+                  LEFT JOIN claim c ON c.claim_id = n.claim_id
                  WHERE n.member_notification_id = ? AND n.status = 'NOTIFICATION_STATUS.PENDING' FOR UPDATE OF n SKIP LOCKED""")
                 .param(id).query().listOfRows().stream().findFirst().orElse(null);
         if (n == null) return false;   // 이미 보냈거나 다른 쪽이 보내는 중
         String orderNo = (String) n.get("order_no");
-        String day = LocalDate.parse(n.get("notice_base_date").toString()).format(MD);
+        String day = n.get("notice_base_date") == null ? null : LocalDate.parse(n.get("notice_base_date").toString()).format(MD);
+        String claimNo = (String) n.get("claim_no");
         String subject, body;
-        if ("ORDER_DELIVERED".equals(n.get("template_code"))) {
-            subject = "[주문 " + orderNo + "] 배송이 완료됐어요";
-            body = "주문하신 상품이 배송 완료됐어요. " + day + "에 자동으로 구매 확정돼요. 교환·반품은 구매 확정 전에 신청해 주세요.";
-        } else {
-            subject = "[주문 " + orderNo + "] 내일 자동으로 구매 확정돼요";
-            body = day + "에 자동으로 구매 확정돼요. 상품에 문제가 있으면 그 전에 교환·반품을 신청해 주세요.";
+        switch ((String) n.get("template_code")) {
+            case "ORDER_DELIVERED" -> {
+                subject = "[주문 " + orderNo + "] 배송이 완료됐어요";
+                body = "주문하신 상품이 배송 완료됐어요. " + day + "에 자동으로 구매 확정돼요. 교환·반품은 구매 확정 전에 신청해 주세요.";
+            }
+            case "ORDER_CONFIRM_SOON" -> {
+                subject = "[주문 " + orderNo + "] 내일 자동으로 구매 확정돼요";
+                body = day + "에 자동으로 구매 확정돼요. 상품에 문제가 있으면 그 전에 교환·반품을 신청해 주세요.";
+            }
+            case "CLAIM_RECEIVED" -> {
+                subject = "[주문 " + orderNo + "] 교환·반품 신청을 받았어요 (" + claimNo + ")";
+                body = "신청하신 교환·반품을 접수했어요. 택배 기사님이 상품을 가지러 방문할 예정이에요. 수거 전까지는 주문 상세에서 철회할 수 있어요.";
+            }
+            case "PICKUP_REGISTERED" -> {
+                subject = "[주문 " + orderNo + "] 상품 수거를 접수했어요 (" + claimNo + ")";
+                body = "택배사에 수거를 접수했어요. 상품을 받은 상자에 담아 문 앞에 두시면 기사님이 가져가요.";
+            }
+            case "RETURN_REJECTED" -> {
+                LocalDate due = ((java.time.LocalDateTime) n.get("created_at")).toLocalDate().plusDays(7);
+                subject = "[주문 " + orderNo + "] 반품을 진행할 수 없어요 (" + claimNo + ")";
+                body = "검수 결과 반품·교환을 진행할 수 없어 상품을 다시 보내 드려요. 결과에 이의가 있으면 " + due.format(MD)
+                        + "까지 고객센터로 알려 주세요. 그 뒤에 회사 부담으로 보내 드려요.";
+            }
+            case "REFUND_DONE" -> {
+                subject = "[주문 " + orderNo + "] 환불을 마쳤어요 (" + claimNo + ")";
+                body = "결제 수단으로 환불했어요. 카드사에 따라 반영까지 며칠 걸릴 수 있어요. 금액은 주문 상세에서 볼 수 있어요.";
+            }
+            default -> {   // EXCHANGE_SHIPPED
+                subject = "[주문 " + orderNo + "] 교환 상품을 보냈어요 (" + claimNo + ")";
+                body = "교환 상품을 택배사에 넘겼어요. 주문 상세에서 배송을 조회할 수 있어요.";
+            }
         }
         String providerId = null;
         String fail = null;

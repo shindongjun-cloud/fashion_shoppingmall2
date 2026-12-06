@@ -1,10 +1,22 @@
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { fetchCategories, type CategoryNode } from './api/product'
 import AuthProvider from './auth/AuthProvider'
 import CartProvider from './cart/CartProvider'
 import { useCart } from './cart/CartContext'
 import { useAuth } from './auth/AuthContext'
+
+// 상품 검색: 이름·상품 코드에 단어가 모두 들어간 상품 (띄어쓰기로 5단어까지)
+function SearchBox() {
+  const navigate = useNavigate()
+  const [q, setQ] = useState('')
+  return (
+    <form className="search-box" role="search" onSubmit={(e) => { e.preventDefault(); const t = q.trim(); if (t) navigate(`/?q=${encodeURIComponent(t)}`) }}>
+      <input type="search" value={q} maxLength={50} placeholder="상품 검색" aria-label="상품 검색" onChange={(e) => setQ(e.target.value)} />
+      <button type="submit" aria-label="검색">검색</button>
+    </form>
+  )
+}
 
 // 모든 화면 공통: 위쪽 메뉴(대분류 → 소분류) + 로그인 메뉴 + 아래쪽 안내
 export default function Layout() {
@@ -34,6 +46,7 @@ function UserMenu() {
         </>
       ) : (
         <>
+          <Link to="/guest/lookup">주문조회</Link>
           <Link to="/login">로그인</Link>
           <Link to="/signup">회원가입</Link>
         </>
@@ -84,6 +97,7 @@ function Shell() {
               </div>
             ))}
           </nav>
+          <SearchBox />
           <UserMenu />
         </div>
       </header>

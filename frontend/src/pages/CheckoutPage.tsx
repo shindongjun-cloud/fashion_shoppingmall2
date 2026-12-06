@@ -25,6 +25,9 @@ export default function CheckoutPage() {
   const startedRef = useRef(false)
   // 주문 요청 키: 두 번 클릭해도 주문이 하나만 생기게. 배송지를 바꾸면 새 키(금액이 달라질 수 있어서)
   const requestKeyRef = useRef<string>(crypto.randomUUID())
+  const [couponId, setCouponId] = useState<number | null>(null)
+  const [shipCouponId, setShipCouponId] = useState<number | null>(null)
+  const [pointText, setPointText] = useState('')
 
   const load = () =>
     fetchCheckout()
@@ -44,7 +47,15 @@ export default function CheckoutPage() {
   const c = data?.checkout
   const address = c?.addresses.find((a) => a.addressSeq === addressSeq) ?? null
   const shipping = address?.shipping
-  const total = c && shipping ? c.itemsTotal + shipping.baseFee + shipping.surchargeFee : 0
+  const coupon = c?.benefits.coupons.find((x) => x.couponIssueId === couponId && x.usable) ?? null
+  const couponDiscount = coupon?.discount ?? 0
+  // 적립금: 10P 단위, 보유·상한(상품 − 쿠폰 − 100원) 안으로 맞춰요
+  const pointCap = c ? Math.max(0, Math.min(c.benefits.pointBalance, Math.floor((c.itemsTotal - couponDiscount - 100) / 10) * 10)) : 0
+  const pointUse = c && !c.benefits.pointNote ? Math.min(pointCap, Math.floor((Number(pointText) || 0) / 10) * 10) : 0
+  const shipCoupon = c?.benefits.shippingCoupons.find((x) => x.couponIssueId === shipCouponId && x.usable) ?? null
+  // 배송비 쿠폰은 기본 배송비까지만 (제주·도서산간 추가비는 그대로)
+  const shippingDiscount = shipCoupon && shipping ? Math.min(shipCoupon.discount, shipping.baseFee) : 0
+  const total = c && shipping ? c.itemsTotal - couponDiscount - pointUse + shipping.baseFee + shipping.surchargeFee - shippingDiscount : 0
   const canOrder = !!c && c.problems.length === 0 && !!address && !!shipping?.available
 
   // 토스 결제 위젯은 한 번만 그려요 (개발 모드에서 effect가 두 번 도는 것을 ref로 막아요)
@@ -89,7 +100,8 @@ export default function CheckoutPage() {
       const selected = await methodRef.current.getSelectedPaymentMethod()
       const order = await createOrder({
         requestKey: requestKeyRef.current, addressSeq: address.addressSeq, purchaseTermsId: c.purchaseTerms.termsId,
-        purchaseAgreed: agreed, expectedAmount: total,
+        purchaseAgreed: agreed, expectedAmount: total, couponIssueId: coupon?.couponIssueId ?? null, pointUse,
+        shippingCouponIssueId: shippingDiscount > 0 ? shipCoupon?.couponIssueId ?? null : null,
       })
       const started = await startPayment(order.orderNo, selected.code, tossAgreed)
       pgOrderNo = started.pgOrderNo
@@ -162,6 +174,43 @@ export default function CheckoutPage() {
           )}
           <AddressForm first={c.addresses.length === 0} onAdded={(seq) => { chooseAddress(seq); load() }} />
 
+          <h2>할인 · 적립금</h2>
+          <div className="benefit-box">
+            <label>쿠폰
+              <select value={couponId ?? ''} onChange={(e) => { setCouponId(e.target.value ? Number(e.target.value) : null); requestKeyRef.current = crypto.randomUUID() }}>
+                <option value="">{c.benefits.coupons.some((x) => x.usable) ? '쿠폰을 고르세요' : '쓸 수 있는 쿠폰이 없어요'}</option>
+                {c.benefits.coupons.map((x) => (
+                  <option key={x.couponIssueId} value={x.couponIssueId} disabled={!x.usable}>
+                    {x.name} · {x.usable ? `-${formatPrice(x.discount)}` : x.reason} (~{x.expiresAt.slice(0, 10)})
+                  </option>
+                ))}
+              </select>
+            </label>
+            {coupon && <p className="hint small">{coupon.condition}</p>}
+            {c.benefits.shippingCoupons.length > 0 && (
+              <label>배송비 쿠폰
+                <select value={shipCouponId ?? ''} onChange={(e) => { setShipCouponId(e.target.value ? Number(e.target.value) : null); requestKeyRef.current = crypto.randomUUID() }}>
+                  <option value="">{c.benefits.shippingCoupons.some((x) => x.usable) ? '배송비 쿠폰을 고르세요' : '쓸 수 있는 배송비 쿠폰이 없어요'}</option>
+                  {c.benefits.shippingCoupons.map((x) => (
+                    <option key={x.couponIssueId} value={x.couponIssueId} disabled={!x.usable}>
+                      {x.name} · {x.usable ? `-${formatPrice(x.discount)}` : x.reason} (~{x.expiresAt.slice(0, 10)})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>적립금 <small>(보유 {c.benefits.pointBalance.toLocaleString()}P)</small>
+              <span className="point-input">
+                <input type="number" min={0} step={10} value={pointText} disabled={!!c.benefits.pointNote}
+                  onChange={(e) => { setPointText(e.target.value); requestKeyRef.current = crypto.randomUUID() }} />
+                <button type="button" className="btn-sub small" disabled={!!c.benefits.pointNote}
+                  onClick={() => { setPointText(String(pointCap)); requestKeyRef.current = crypto.randomUUID() }}>모두 사용</button>
+              </span>
+            </label>
+            {c.benefits.pointNote ? <p className="hint small">{c.benefits.pointNote}</p>
+              : Number(pointText) !== pointUse && pointText !== '' && <p className="hint small">10P 단위로, 최대 {pointCap.toLocaleString()}P까지 쓸 수 있어서 {pointUse.toLocaleString()}P를 써요.</p>}
+          </div>
+
           <h2>결제 수단</h2>
           {data.paymentConfigProblem ? (
             <div className="form-error"><p>결제를 준비하지 못했어요: {data.paymentConfigProblem}</p></div>
@@ -179,12 +228,16 @@ export default function CheckoutPage() {
             <dt>상품 금액</dt><dd>{formatPrice(c.itemsTotal)}</dd>
             <dt>배송비</dt><dd>{shipping ? (shipping.baseFee === 0 ? '무료' : formatPrice(shipping.baseFee)) : '-'}</dd>
             {shipping && shipping.surchargeFee > 0 && (<><dt>{shipping.zoneType === 'JEJU' ? '제주' : '도서산간'} 추가 배송비</dt><dd>{formatPrice(shipping.surchargeFee)}</dd></>)}
+            {couponDiscount > 0 && <><dt>쿠폰 할인</dt><dd className="minus">-{formatPrice(couponDiscount)}</dd></>}
+            {pointUse > 0 && <><dt>적립금 사용</dt><dd className="minus">-{formatPrice(pointUse)}</dd></>}
+            {shippingDiscount > 0 && <><dt>배송비 쿠폰</dt><dd className="minus">-{formatPrice(shippingDiscount)}</dd></>}
           </dl>
           {shipping && shipping.baseFee > 0 && (
             <p className="hint small">{formatPrice(shipping.freeThreshold)} 이상 사면 기본 배송비가 무료예요.</p>
           )}
           <p className="cart-total"><span>합계</span><strong>{formatPrice(total)}</strong></p>
 
+          <p className="hint small">구매 확정되면 실결제 금액의 1%({Math.floor((c.itemsTotal - couponDiscount - pointUse) / 100).toLocaleString()}P 안팎)를 적립해 드려요.</p>
           <p className="hint small">배송 완료 7일 뒤 자동으로 구매 확정돼요. 교환·반품은 그 전에 신청해 주세요.</p>
           <details className="terms-box">
             <summary>{c.purchaseTerms.title}</summary>

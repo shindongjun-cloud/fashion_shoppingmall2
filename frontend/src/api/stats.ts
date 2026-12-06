@@ -1,0 +1,36 @@
+// 통계·탈퇴 회원 API (backend/.../stats/AdminStatsController.java) — 읽기 전용
+import { getJson } from './admin'
+
+export const STATS_ROLES = ['SUPER', 'FINANCE', 'MARKETING', 'PRODUCT_MD']
+export const WITHDRAWAL_ROLES = ['SUPER', 'CS']
+
+export type Daily = { date: string; paid: number; refunded: number; net: number; orders: number }
+export type RankRow = { rank: number; productCode: string; productName: string; option: string; quantity: number; amount: number }
+export type Today = {
+  date: string; paid: number; paidCount: number; refunded: number; net: number; claims: number; shipped: number; delivered: number
+  last7: Daily[]; avg7: number; topToday: RankRow[]; topCart: RankRow[]
+}
+export type SalesRow = {
+  period: string; orders: number; items: number; itemsTotal: number; coupon: number; point: number; shipping: number; paid: number; refunded: number; net: number
+}
+export type BuyerRow = { rank: number; memberId: number; name: string | null; status: string; orders: number; paid: number; refunded: number; net: number; lastPaidAt: string | null }
+export type WithdrawalRow = {
+  withdrawalId: number; memberId: number; name: string | null; reasonType: string; reason: string | null; status: string
+  requestedAt: string; graceEndAt: string | null; rejoinCheckEndAt: string | null
+}
+
+const qs = (o: Record<string, string | number | undefined>) => {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== '') p.set(k, String(v))
+  return p.toString()
+}
+export const fetchToday = () => getJson<Today>('/api/admin/stats/today')
+export const fetchSales = (unit: string, from: string, to: string) => getJson<SalesRow[]>(`/api/admin/stats/sales?${qs({ unit, from, to })}`)
+export const fetchProductRank = (from: string, to: string, keyword: string) => getJson<RankRow[]>(`/api/admin/stats/products?${qs({ from, to, keyword })}`)
+export const fetchCartRank = () => getJson<RankRow[]>('/api/admin/stats/carts')
+export const fetchBuyers = (from: string, to: string) => getJson<BuyerRow[]>(`/api/admin/stats/buyers?${qs({ from, to })}`)
+export const fetchWithdrawals = (q: { status: string; reasonType: string; from: string; to: string }) =>
+  getJson<WithdrawalRow[]>(`/api/admin/withdrawals?${qs(q)}`)
+
+export const WITHDRAWAL_STATUS: Record<string, string> = { HOLD: '보류', GRACE: '유예 중(철회 가능)', DONE: '탈퇴 완료', CANCELED: '철회' }
+export const WITHDRAW_REASON: Record<string, string> = { LOW_USE: '이용 빈도 낮음', PRODUCT: '상품 불만', DELIVERY: '배송 불만', PRIVACY: '개인정보 우려', ETC: '기타' }

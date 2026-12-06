@@ -4907,6 +4907,13 @@
    },
    {
     "key": "",
+    "logical": "송장 등록 일시",
+    "name": "trackingRegisteredAt",
+    "col": "tracking_registered_at",
+    "desc": "마지막으로 송장번호를 넣은 때. 집하 확인 기한(+1영업일)의 기준"
+   },
+   {
+    "key": "",
     "logical": "배송 상태",
     "name": "status",
     "col": "status",
@@ -6322,6 +6329,13 @@
    },
    {
     "key": "",
+    "logical": "포장 사진 파기 일시",
+    "name": "packingPhotoDestroyedAt",
+    "col": "packing_photo_destroyed_at",
+    "desc": "파기 작업이 파일을 지운 때. 있으면 사진 주소가 비어 있어요"
+   },
+   {
+    "key": "",
     "logical": "출고 일시",
     "name": "shippedAt",
     "col": "shipped_at",
@@ -7293,7 +7307,7 @@
     "logical": "발급 중 용도 키",
     "name": "liveIssuePurposeKey",
     "col": "live_issue_purpose_key",
-    "desc": "발급 중이고 용도가 가입·생일·회원 정기·보상이면 용도 값이 들어가는 생성 칸. **용도마다 발급 중 정책 1개**"
+    "desc": "발급 중이고 가입·생일·회원 정기면 용도 값, 보상이면 용도:종류 값이 들어가는 생성 칸. **가입·생일·정기는 용도마다, 보상은 종류마다 발급 중 정책 1개**"
    },
    {
     "key": "",
@@ -9861,6 +9875,13 @@
     "name": "otpRegisteredAt",
     "col": "otp_registered_at",
     "desc": "등록을 마친 때. 휴대폰을 바꾸면 새로 바뀌어요"
+   },
+   {
+    "key": "",
+    "logical": "OTP 마지막 사용 칸",
+    "name": "otpLastUsedStep",
+    "col": "otp_last_used_step",
+    "desc": "마지막으로 받아 준 OTP의 30초 칸 번호. 이 칸 이하의 코드는 다시 받지 않아요(재사용 방지, V32)"
    },
    {
     "key": "FK",

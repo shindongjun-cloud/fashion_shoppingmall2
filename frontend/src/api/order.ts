@@ -36,7 +36,12 @@ export type Checkout = {
   ordererPhone: string
   ordererEmail: string
   pgCustomerKey: string
+  benefits: CheckoutBenefits
 }
+
+// 주문서에서 쓸 수 있는 쿠폰·적립금 (backend BenefitService.forCheckout)
+export type CouponOption = { couponIssueId: number; name: string; condition: string; discount: number; expiresAt: string; usable: boolean; reason: string | null }
+export type CheckoutBenefits = { coupons: CouponOption[]; shippingCoupons: CouponOption[]; pointBalance: number; pointMax: number; pointNote: string | null }
 
 export type CheckoutResponse = { checkout: Checkout; tossClientKey: string; paymentConfigProblem: string | null }
 
@@ -64,7 +69,8 @@ export type NewAddress = {
 export const addAddress = (a: NewAddress) => postJson<{ addressSeq: number }>('/api/me/addresses', a)
 
 export type Created = { orderNo: string; amount: number; orderName: string; paymentExpiresAt: string }
-export const createOrder = (req: { requestKey: string; addressSeq: number; purchaseTermsId: number; purchaseAgreed: boolean; expectedAmount: number }) =>
+export const createOrder = (req: { requestKey: string; addressSeq: number; purchaseTermsId: number; purchaseAgreed: boolean; expectedAmount: number;
+  couponIssueId: number | null; pointUse: number; shippingCouponIssueId: number | null }) =>
   postJson<Created>('/api/orders', req)
 
 export type Started = { pgOrderNo: string; orderName: string; amount: number; customerKey: string }
@@ -117,6 +123,9 @@ export type OrderDetail = {
   trackings: Tracking[]   // 집하된 배송만
   canConfirm: boolean     // 지금 구매 확정할 수 있는 물건이 있음
   refunds: Refund[]       // 결제 취소·반품 환불
+  couponDiscount: number
+  pointUsed: number
+  shippingDiscount: number
 }
 
 export type Refund = { refundNo: string; amount: number; status: string; completedAt: string | null }
@@ -167,3 +176,47 @@ export const ITEM_STATUS_LABEL: Record<string, string> = {
 
 /** 2026-12-04T10:00:00 → 2026.12.04 10:00 (서버 시각은 한국 시각) */
 export const formatDateTime = (s: string | null) => (s ? s.slice(0, 16).replace('T', ' ').replaceAll('-', '.') : '')
+
+// ---------------------------------------------------------------- 비회원 주문 (backend/.../order/GuestOrderController.java)
+// 주문하면 비회원 결제 세션(60분), 주문 조회하면 조회 세션(30분) 쿠키(shop_guest, HttpOnly)가 생겨요.
+// 그 쿠키로 주문 상세·결제·취소·반품은 회원과 같은 API를 써요(자기 주문 1건만).
+
+export type GuestCheckout = {
+  lines: CartLine[]
+  itemsTotal: number
+  itemCount: number
+  shipping: ShippingQuote
+  purchaseTerms: { termsId: number; title: string; content: string }
+  privacyTerms: { termsId: number; title: string; content: string }
+  problems: string[]
+}
+export type GuestCheckoutResponse = { checkout: GuestCheckout; tossClientKey: string; paymentConfigProblem: string | null }
+export const fetchGuestCheckout = (items: { skuCode: string; quantity: number; selected: boolean }[], zipCode: string) =>
+  postJson<GuestCheckoutResponse>('/api/guest/checkout', { items, zipCode })
+
+export type GuestOrderForm = {
+  ordererName: string
+  ordererPhone: string
+  ordererEmail: string
+  lookupPassword: string
+  lookupPasswordConfirm: string
+  recipientName: string
+  recipientPhone: string
+  zipCode: string
+  roadAddress: string
+  detailAddress: string
+  deliveryRequest: string
+}
+export const createGuestOrder = (req: GuestOrderForm & {
+  requestKey: string; items: { skuCode: string; quantity: number; selected: boolean }[]
+  purchaseTermsId: number; purchaseAgreed: boolean; privacyTermsId: number; privacyAgreed: boolean; adultConfirmed: boolean; expectedAmount: number
+}) => postJson<Created>('/api/guest/orders', req)
+
+export const guestLookup = (orderNo: string, password: string) => postJson<{ orderNo: string }>('/api/guest/lookup', { orderNo, password })
+export const guestLogout = () => postJson<void>('/api/guest/logout', {})
+
+/** 결제창으로 가기 전에 적어 둬요: 결제가 끝나면 브라우저 장바구니에서 이 상품들을 빼요 */
+export const GUEST_PAID_KEY = 'guest-order-skus'
+
+/** 회원이 비회원 주문을 자기 계정으로 가져오기 (주문번호 + 조회 비밀번호). 주문 목록·상세·취소·반품을 회원 화면에서 해요 */
+export const claimGuestOrder = (orderNo: string, password: string) => postJson<{ orderNo: string }>('/api/me/guest-orders/claim', { orderNo, password })

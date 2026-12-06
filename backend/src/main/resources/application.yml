@@ -25,6 +25,17 @@ spring:
     properties:
       hibernate.jdbc.time_zone: Asia/Seoul
 
+# 프록시(nginx 등) 뒤에서 고객 IP 읽기: 믿는 프록시가 보낸 X-Forwarded-For만 써요(Tomcat RemoteIpValve).
+# 기본은 이 컴퓨터(127.0.0.1·::1)만 믿어요. 배포 때 SHOP_TRUSTED_PROXIES에 프록시 IP 정규식을 넣어요(예: 10\.0\.0\.5).
+# 믿지 않는 곳에서 온 X-Forwarded-For는 무시해서 IP를 꾸밀 수 없어요
+server:
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: ${SHOP_TRUSTED_PROXIES:127\.0\.0\.1|0:0:0:0:0:0:0:1}
+      remote-ip-header: x-forwarded-for
+      protocol-header: x-forwarded-proto
+
 shop:
   crypto:
     enc-key: ${SHOP_ENC_KEY}

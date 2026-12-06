@@ -18,11 +18,13 @@ cd backend
 ## DB 규칙
 - **테이블의 기준은 `sql/` 폴더**예요. 문서·생성기로 `sql/`을 고친 뒤 `node sql/gen/to-flyway.js`로 `src/main/resources/db/migration/V1~V15`에 복사해요. 복사본은 직접 고치지 않아요.
 - `V16__base_data.sql`(시스템 계정·기본 역할 6개·관리자 보안 서약)부터는 백엔드에만 있는 파일이에요.
-  - `V21__t17_pick_before_pack.sql`: 재고 T17(출고 상태) 삽입 전 트리거를 다시 만들어 "포장 완료 전 피킹 필수"(IV-86)를 더했어요. `sql/gen/triggers`(T17)에도 같은 검사를 넣어야 다음 생성 때 사라지지 않아요.
-  - `V25__t8_keep_payment_reason.sql`: 결제 T8의 `sp_t8_apply`를 다시 만들어 결제 이력 사유·처리자를 지켜요. `sql/gen/triggers`(T8)에도 같게 고쳐야 해요.
-  - `V23__packing_photo_destroyed.sql`(포장 사진 파기 시각·송장 입력 시각, CHECK 변경), `V24__claim_reason_cancel.sql`(클레임 사유 2개): `sql/` 설계(테이블 정의·데이터)에도 옮겨야 해요.
-  - `V26__confirm_soon_unique.sql`: 회원 알림에 구매 확정 예정 조건부 고유키(uk_member_notification_2). `sql/ddl`(V11 member_notification)에도 넣어야 해요.
-  - `V20__shipment_cancel_reason.sql`: 주문 상품 상태 변경 사유 "출고 취소"(공통 코드 1개). `sql/data`·생성기 spec에는 아직 없으니, 다음에 생성기로 공통 코드를 다시 만들 때 spec(03-order)에도 넣어야 해요.
+  - 트리거를 다시 만든 파일: `V21`(T17 포장 전 피킹 필수, IV-86), `V25`·`V28`(T8 `sp_t8_apply`: 결제 이력 사유 유지, 부분 취소 뒤 나머지 취소 500 수정), `V29`(T3 구매 확정 적립 원장 1442 수정), `V30`(T2 결제 완료 관문: 주문 쿠폰·배송비 쿠폰을 나눠 비교).
+    **`sql/gen/triggers` 원본에 반영함 (2026-12-06)**: `node sql/gen/build-triggers.js`로 만든 `sql/ddl/91_triggers.sql`의 이 블록들이 V21·V28·V29·V30과 글자까지 같고, 나머지는 V14와 같아요.
+    단, `to-flyway.js`는 돌리지 마세요 — V14 복사본이 바뀌면 이미 만든 DB에서 Flyway가 멈춰요. 새로 시작할 때(V1~V15를 다시 만들 때)만 V21·V25·V28~V30을 함께 정리해요.
+  - `V27__claim_reasons.sql`·`V24`·`V33__claim_reason_accident.sql`(택배 분실·반송 귀책 사유 4개): 반품·교환·취소·배송 사고 사유 데이터. 시스템 관리자(V16)로 감사 기록을 남겨서 백엔드 전용으로 둬요.
+  - `V20__shipment_cancel_reason.sql`(공통 코드 "출고 취소"), `V23__packing_photo_destroyed.sql`(포장 사진 파기 일시·송장 등록 일시, CHECK 변경), `V26__confirm_soon_unique.sql`(구매 확정 예정 알림 고유키), `V31__coupon_compensation_per_kind.sql`(보상 쿠폰은 종류마다 발급 중 1개), V19의 공통 코드 2개(카드사 기타·카드 구분 미확인):
+  - `V32__admin_otp_last_step.sql`(OTP 재사용 방지 칸): 설계 문서 10·spec에 반영. 감사 트리거는 V14 그대로라 생성기의 `ADDED_LATER` 목록으로 이 칸을 트리거에서 뺐어요.
+    **설계 문서 표(05·06·07) → `sql/gen/spec` → `sql/ddl`·`sql/data`에 반영함 (2026-12-06)**. 시험 DB에 `sql/`을 처음부터 실행한 것과 Flyway DB를 칸·인덱스·CHECK·트리거 이름·공통 코드로 대조해 같음을 확인했어요(V31은 개발 DB에 아직 안 들어가서 그 한 칸만 달랐음).
 - 이미 적용한 V 파일을 고치면 Flyway가 멈춰요("Migrations have failed validation"). 출시 전에는 개발 DB를 새로 만들어요:
   `docker compose down -v && docker compose up -d`
 - JPA는 `ddl-auto=validate`: 테이블을 만들거나 고치지 않고 엔티티와 맞는지 확인만 해요.

@@ -143,7 +143,7 @@ public class AdminAccountService {
             problems.add("[AD-23] 새 비밀번호는 임시 비밀번호와 달라야 해요");
         }
         Object secret = row.get("otp_secret_encrypted");
-        if (secret == null || !Totp.verify(crypto.decrypt((byte[]) secret), otpCode, java.time.Instant.now())) {
+        if (secret == null || !Totp.verifyOnce(jdbc, adminId, crypto.decrypt((byte[]) secret), otpCode, java.time.Instant.now())) {
             problems.add("OTP 코드가 맞지 않아요. 앱에 보이는 6자리를 다시 입력해 주세요");
         }
         if (!agreePledge) problems.add("보안 서약에 동의해 주세요");

@@ -27,12 +27,14 @@ const TARGETS = [
   ['PRODUCT_INFO_NOTICE', 'product_info_notice', 'IUD', false, []],
   ['PRODUCT_MEDIA', 'product_media', 'IUD', false, []],
 ];
+// 트리거가 처음 만들어진(V14) 뒤에 더한 칸: 감사 트리거에서 아예 빼요(V14 트리거와 글자까지 같게). 칸을 감사하려면 V 파일로 트리거를 다시 만들어요
+const ADDED_LATER = { admin: ['otp_last_used_step'] /* V32 OTP 재사용 방지 */ };
 const SECRET = (c) => /_encrypted$|password_hash$|_hash$/.test(c);
 
 function block(code, table, ev, reasonRequired, ignore) {
   const t = tables.find(x => x.table === table);
   if (!t) throw new Error('테이블 없음: ' + table);
-  const cols = t.columns.map(c => c.col).filter(c => !SYS.includes(c));
+  const cols = t.columns.map(c => c.col).filter(c => !SYS.includes(c) && !(ADDED_LATER[table] || []).includes(c));
   const pk = t.columns.filter(c => /PK/.test(c.key)).map(c => c.col);
   const watched = cols.filter(c => !ignore.includes(c));
   const R = ev === 'D' ? 'OLD' : 'NEW';

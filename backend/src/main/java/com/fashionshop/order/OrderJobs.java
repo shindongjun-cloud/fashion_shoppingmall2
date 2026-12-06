@@ -106,7 +106,7 @@ public class OrderJobs {
         // 4) 하루 전 알림: 확정 예정이 지금 ~ 24시간 뒤인 주문 (주문마다 가장 이른 예정일)
         List<Map<String, Object>> soon = jdbc.sql("""
                 SELECT oi.order_id, MIN(oi.auto_confirm_at) AS at FROM order_item oi
-                 WHERE oi.status = 'ORDER_ITEM_STATUS.DELIVERED' AND oi.auto_confirm_at > NOW(3) AND oi.auto_confirm_at <= NOW(3) + INTERVAL 1 DAY
+                 WHERE oi.status IN ('ORDER_ITEM_STATUS.DELIVERED', 'ORDER_ITEM_STATUS.EXCHANGED') AND oi.auto_confirm_at > NOW(3) AND oi.auto_confirm_at <= NOW(3) + INTERVAL 1 DAY
                    AND NOT %s
                  GROUP BY oi.order_id LIMIT 500""".formatted(OrderService.CONFIRM_BLOCKED)).query().listOfRows();   // 미뤄질 물건에는 "내일 확정" 안내를 보내지 않아요
         int noticed = 0;
@@ -124,7 +124,7 @@ public class OrderJobs {
         // 5) 자동 확정: 주문마다 따로 트랜잭션
         List<Long> due = jdbc.sql("""
                 SELECT DISTINCT oi.order_id FROM order_item oi
-                 WHERE oi.status = 'ORDER_ITEM_STATUS.DELIVERED' AND oi.auto_confirm_at <= NOW(3) AND NOT %s
+                 WHERE oi.status IN ('ORDER_ITEM_STATUS.DELIVERED', 'ORDER_ITEM_STATUS.EXCHANGED') AND oi.auto_confirm_at <= NOW(3) AND NOT %s
                  LIMIT 500""".formatted(OrderService.CONFIRM_BLOCKED)).query(Long.class).list();   // 미루는 물건은 빼야 500건 자리를 막지 않아요
         int confirmed = 0;
         for (long id : due) {

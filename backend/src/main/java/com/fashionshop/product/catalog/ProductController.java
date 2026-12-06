@@ -32,9 +32,10 @@ public class ProductController {
     /** 예: /api/products?category=OUTER&sort=priceAsc&page=2 */
     @GetMapping("/api/products")
     public Page<ProductCard> list(@RequestParam(required = false) String category,
+                                  @RequestParam(required = false) String q,
                                   @RequestParam(defaultValue = "new") String sort,
                                   @RequestParam(defaultValue = "1") int page) {
-        return catalog.list(category == null || category.isBlank() ? null : category, sort, page);
+        return catalog.list(category == null || category.isBlank() ? null : category, q, sort, page);
     }
 
     /** 판매 중이 아니거나 없는 상품은 똑같이 404 */

@@ -66,18 +66,20 @@ public class AdminShippingService {
     private final DbSession session;
     private final AdminOrderService orders;
     private final OrderNotifier notifier;
+    private final AdminReturnService returns;
     private final TransactionTemplate tx;
     private final Path photoDir;
     private final String carrierCode;
     private final SecureRandom random = new SecureRandom();
 
-    public AdminShippingService(JdbcClient jdbc, DbSession session, AdminOrderService orders, OrderNotifier notifier, PlatformTransactionManager txm,
-                                @Value("${shop.shipping.photo-dir:data/packing-photos}") String photoDir,
+    public AdminShippingService(JdbcClient jdbc, DbSession session, AdminOrderService orders, OrderNotifier notifier, AdminReturnService returns,
+                                PlatformTransactionManager txm, @Value("${shop.shipping.photo-dir:data/packing-photos}") String photoDir,
                                 @Value("${shop.shipping.carrier-code:CARRIER.CJ}") String carrierCode) {
         this.jdbc = jdbc;
         this.session = session;
         this.orders = orders;
         this.notifier = notifier;
+        this.returns = returns;
         this.tx = new TransactionTemplate(txm);
         this.photoDir = Paths.get(photoDir).toAbsolutePath().normalize();
         this.carrierCode = carrierCode;
@@ -108,10 +110,16 @@ public class AdminShippingService {
                  WHERE s.shipment_no = ?""").param(shipmentNo).query().listOfRows().stream().findFirst()
                 .orElseThrow(() -> new BusinessRuleException("출고를 찾을 수 없어요"));
         List<PickItem> items = jdbc.sql("""
-                SELECT si.shipment_item_seq, si.order_item_seq, oi.product_name, oi.color_name, oi.size_name, oi.sku_code, l.location_name,
+                SELECT si.shipment_item_seq, si.order_item_seq, oi.product_name, xc.color_name, xz.size_name, k.sku_code, l.location_name,
                        si.picked_at, si.pick_confirm_type, si.manual_pick_reason
                   FROM shipment_item si
+                  JOIN shipment s ON s.shipment_id = si.shipment_id
                   JOIN order_item oi ON oi.order_id = si.order_id AND oi.order_item_seq = si.order_item_seq
+                  LEFT JOIN claim_item ci ON ci.claim_id = si.claim_id AND ci.claim_item_seq = si.claim_item_seq
+                  LEFT JOIN return_receipt_item rr ON rr.return_receipt_id = si.return_target_receipt_id AND rr.return_receipt_item_seq = si.return_target_receipt_item_seq
+                  JOIN sku k ON k.sku_id = CASE s.shipment_type WHEN 'DELIVERY_TYPE.EXCHANGE' THEN ci.exchange_sku_id WHEN 'DELIVERY_TYPE.RETURN_BOUNCE' THEN rr.received_sku_id ELSE oi.sku_id END
+                  JOIN product_color xpc ON xpc.product_color_id = k.product_color_id JOIN color xc ON xc.color_id = xpc.color_id
+                  JOIN size xz ON xz.size_id = k.size_id
                   JOIN stock_location l ON l.stock_location_id = si.pick_location_id
                  WHERE si.shipment_id = ? AND si.status = 'SHIPMENT_ITEM_STATUS.WAITING'
                  ORDER BY si.shipment_item_seq""").param(((Number) head.get("shipment_id")).longValue())
@@ -154,14 +162,18 @@ public class AdminShippingService {
             throw new BusinessRuleException(status.equals("SHIPMENT_STATUS.PACKED")
                     ? "이미 포장 완료된 출고예요. 다시 담으려면 [재포장]을 눌러 주세요" : "피킹할 수 없는 출고 상태예요");
         }
-        // 이 상자의 대기 중 물건 (기준 SKU = 주문 SKU, 예약 위치)
+        // 이 상자의 대기 중 물건 (기준 SKU = 주문 SKU / 교환 SKU / 반송할 입고 SKU, 예약 위치. 반송은 예약 없이 반품 받은 위치)
         record Row(int seq, long skuId, String skuCode, boolean picked, long pickLocation, Long reservedLocation) {
         }
         List<Row> rows = jdbc.sql("""
-                SELECT si.shipment_item_seq, oi.sku_id, k.sku_code, si.picked_at IS NOT NULL, si.pick_location_id, r.stock_location_id
+                SELECT si.shipment_item_seq, k.sku_id, k.sku_code, si.picked_at IS NOT NULL, si.pick_location_id,
+                       IF(s.shipment_type = 'DELIVERY_TYPE.RETURN_BOUNCE', si.pick_location_id, r.stock_location_id)
                   FROM shipment_item si
+                  JOIN shipment s ON s.shipment_id = si.shipment_id
                   JOIN order_item oi ON oi.order_id = si.order_id AND oi.order_item_seq = si.order_item_seq
-                  JOIN sku k ON k.sku_id = oi.sku_id
+                  LEFT JOIN claim_item ci ON ci.claim_id = si.claim_id AND ci.claim_item_seq = si.claim_item_seq
+                  LEFT JOIN return_receipt_item rr ON rr.return_receipt_id = si.return_target_receipt_id AND rr.return_receipt_item_seq = si.return_target_receipt_item_seq
+                  JOIN sku k ON k.sku_id = CASE s.shipment_type WHEN 'DELIVERY_TYPE.EXCHANGE' THEN ci.exchange_sku_id WHEN 'DELIVERY_TYPE.RETURN_BOUNCE' THEN rr.received_sku_id ELSE oi.sku_id END
                   LEFT JOIN stock_reservation r ON r.stock_reservation_id = si.stock_reservation_id
                  WHERE si.shipment_id = ? AND si.status = 'SHIPMENT_ITEM_STATUS.WAITING'
                  ORDER BY si.shipment_item_seq""").param(shipmentId)   // 출고 행을 잠갔으니 따로 잠그지 않아요(SKU 행까지 잠기지 않게)
@@ -372,6 +384,7 @@ public class AdminShippingService {
         // T10: 이력 + 출고 완료(출고 일시 = 집하 일시) → T17: 예약 확정 → 원장 −1 → 출고 상품·주문 상품 출고 완료
         jdbc.sql("UPDATE delivery SET status = 'DELIVERY_STATUS.PICKED_UP', updated_by = ? WHERE delivery_id = ?")
                 .params(by, d.get("delivery_id")).update();
+        returns.onShipped(shipmentId, (String) s.get("shipment_type"), by);   // 교환 출고면 클레임 상품 "교환 출고" + 알림
         // 포장 사진 파기 예정 = 출고일 + 4개월 (IV-80)
         jdbc.sql("UPDATE shipment SET packing_photo_delete_due_date = DATE(shipped_at) + INTERVAL 4 MONTH, updated_by = ? WHERE shipment_id = ?")
                 .params(by, shipmentId).update();
@@ -385,11 +398,11 @@ public class AdminShippingService {
                               LocalDateTime autoConfirmAt, int confirmedCount,
                               LocalDateTime notReceivedReportedAt, String issue, String issueMemo,
                               boolean hasPhoto, LocalDateTime photoDestroyedAt, java.time.LocalDate photoDeleteDueDate,
-                              LocalDateTime trackingRegisteredAt) {
+                              LocalDateTime trackingRegisteredAt, String deliveryType) {
     }
 
     /**
-     * tab: SHIPPING(집하 완료~배송 출발), DELIVERED(배송 완료), ISSUE(점검 필요: 미수령 신고·집하 지연·배송 정체).
+     * tab: SHIPPING(집하 완료~배송 출발), DELIVERED(배송 완료), ISSUE(점검 필요: 미수령 신고·집하 지연·배송 정체), ACCIDENT(분실·반송).
      * 기간 = 배송 시작일(집하 일시). 점검 필요 탭은 집하 전이면 송장 등록 일시
      */
     @Transactional(readOnly = true)
@@ -406,8 +419,9 @@ public class AdminShippingService {
                   JOIN order_orderer oo ON oo.order_id = o.order_id
                   JOIN order_shipping_address sa ON sa.order_id = d.order_id AND sa.address_version = d.address_version
                   LEFT JOIN common_code c ON c.code_id = d.carrier_code
-                 WHERE d.delivery_type = 'DELIVERY_TYPE.NORMAL' AND %s"""
-                .formatted(issue ? orders.deliveryIssue() : "d.status IN (" + (delivered ? "'DELIVERY_STATUS.DELIVERED'" : IN_DELIVERY) + ")") + k.sql();
+                 WHERE %s"""
+                .formatted(issue ? orders.deliveryIssue() : "d.status IN (" + (delivered ? "'DELIVERY_STATUS.DELIVERED'"
+                        : "ACCIDENT".equals(tab) ? "'DELIVERY_STATUS.LOST', 'DELIVERY_STATUS.BOUNCED'" : IN_DELIVERY) + ")") + k.sql();
         long total = jdbc.sql("SELECT COUNT(*) " + from).params(k.params()).query(Long.class).single();
         String order = switch (s.sort() == null ? "" : s.sort()) {
             case "PICKED_UP_ASC" -> "d.picked_up_at, d.delivery_id";
@@ -431,7 +445,7 @@ public class AdminShippingService {
                        (SELECT COUNT(*) FROM shipment_item si JOIN order_item oi ON oi.order_id = si.order_id AND oi.order_item_seq = si.order_item_seq
                          WHERE si.shipment_id = s.shipment_id AND oi.status = 'ORDER_ITEM_STATUS.CONFIRMED') AS confirmed,
                        d.not_received_reported_at, s.packing_photo_url IS NOT NULL AS has_photo, s.packing_photo_destroyed_at, s.packing_photo_delete_due_date,
-                       d.tracking_registered_at,
+                       d.tracking_registered_at, d.delivery_type,
                        CASE WHEN %s THEN 'NOT_RECEIVED' WHEN %s THEN 'PICKUP_OVERDUE' WHEN %s THEN 'STALLED' END AS issue,
                        (SELECT m.memo_content FROM order_admin_memo m WHERE m.order_id = d.order_id AND m.target_delivery_id = d.delivery_id
                          AND m.memo_type = 'MEMO_TYPE.DELIVERY_ISSUE' AND m.status = 'MEMO_STATUS.NEEDED' ORDER BY m.memo_seq DESC LIMIT 1) AS issue_memo
@@ -445,7 +459,7 @@ public class AdminShippingService {
                         ts(rs.getTimestamp("confirm_at")), rs.getInt("confirmed"), ts(rs.getTimestamp("not_received_reported_at")),
                         rs.getString("issue"), rs.getString("issue_memo"), rs.getBoolean("has_photo"), ts(rs.getTimestamp("packing_photo_destroyed_at")),
                         rs.getDate("packing_photo_delete_due_date") == null ? null : rs.getDate("packing_photo_delete_due_date").toLocalDate(),
-                        ts(rs.getTimestamp("tracking_registered_at"))))
+                        ts(rs.getTimestamp("tracking_registered_at")), code(rs.getString("delivery_type"))))
                 .list();
         return page(rows, s, total);
     }
@@ -480,7 +494,6 @@ public class AdminShippingService {
         jdbc.sql("SELECT order_id FROM orders WHERE order_id = ? FOR UPDATE").param(orderId).query(Long.class).single();
         var d = jdbc.sql("SELECT delivery_id, status, delivery_type FROM delivery WHERE delivery_no = ? FOR UPDATE").param(deliveryNo)
                 .query().singleRow();
-        if (!"DELIVERY_TYPE.NORMAL".equals(d.get("delivery_type"))) throw new BusinessRuleException("일반 배송만 여기서 처리할 수 있어요");
         String status = (String) d.get("status");
         if (status.equals("DELIVERY_STATUS.DELIVERED")) throw new BusinessRuleException("이미 배송 완료된 배송이에요");
         if (status.equals("DELIVERY_STATUS.WAITING")) throw new BusinessRuleException("아직 집하 전이에요. 배송중 처리를 먼저 해 주세요");
@@ -495,6 +508,11 @@ public class AdminShippingService {
                        delivered_place_type = ?, updated_by = ?
                  WHERE delivery_id = ?""")
                 .params(place == null ? null : "DELIVERED_PLACE_TYPE." + place, by, d.get("delivery_id")).update();
+        String type = (String) d.get("delivery_type");
+        if (!type.equals("DELIVERY_TYPE.NORMAL") && !type.equals("DELIVERY_TYPE.RESEND")) {
+            returns.onDelivered(((Number) d.get("delivery_id")).longValue(), type, by);   // 교환 완료 / 반송 완료
+            return;
+        }
         // 배송 완료 알림: "MM월 dd일 자동 구매 확정 예정" (주문 전 약관 1.1 + 이 알림 + 하루 전 알림으로 미리 알려요)
         LocalDateTime confirmAt = jdbc.sql("""
                 SELECT MIN(oi.auto_confirm_at) FROM shipment_item si
@@ -612,7 +630,6 @@ public class AdminShippingService {
         jdbc.sql("SELECT order_id FROM orders WHERE order_id = ? FOR UPDATE").param(orderId).query(Long.class).single();
         Map<String, Object> s = jdbc.sql("SELECT shipment_id, order_id, status, shipment_type FROM shipment WHERE shipment_no = ? FOR UPDATE")
                 .param(shipmentNo).query().singleRow();
-        if (!"DELIVERY_TYPE.NORMAL".equals(s.get("shipment_type"))) throw new BusinessRuleException("일반 출고만 여기서 처리할 수 있어요");
         return s;
     }
 

@@ -72,15 +72,17 @@ public class PaymentService {
     private final TransactionTemplate tx;
     private final DbSession session;
     private final TossGateway toss;
+    private final com.fashionshop.benefit.BenefitService benefits;
     private final String merchantCode;
     private final SecureRandom random = new SecureRandom();
 
-    public PaymentService(JdbcClient jdbc, TransactionTemplate tx, DbSession session, TossGateway toss,
+    public PaymentService(JdbcClient jdbc, TransactionTemplate tx, DbSession session, TossGateway toss, com.fashionshop.benefit.BenefitService benefits,
                           @org.springframework.beans.factory.annotation.Value("${shop.toss.merchant-code:tosspayments-test}") String merchantCode) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.session = session;
         this.toss = toss;
+        this.benefits = benefits;
         this.merchantCode = merchantCode;
     }
 
@@ -106,7 +108,7 @@ public class PaymentService {
         return tx.execute(s -> {
             var o = jdbc.sql("""
                     SELECT o.order_id, o.status, o.payment_expires_at > NOW(3) AS alive, o.final_payment_amount, m.pg_customer_key
-                      FROM orders o JOIN member m ON m.member_id = o.customer_id
+                      FROM orders o LEFT JOIN member m ON m.member_id = o.customer_id   -- 비회원은 고객 키 없음(토스 "익명")
                      WHERE o.order_no = ? AND o.customer_id = ? FOR UPDATE""")
                     .params(orderNo, memberId).query().listOfRows().stream().findFirst()
                     .orElseThrow(() -> new BusinessRuleException("주문을 찾을 수 없어요"));
@@ -351,6 +353,7 @@ public class PaymentService {
         long customerId = ((Number) o.get("customer_id")).longValue();
         if ("ORDER_STATUS.PAID".equals(o.get("status"))) return;
         String by = "CUSTOMER:" + customerId;
+        if (benefits.pointsReleased(orderId)) throw new IllegalStateException("결제 만료 때 돌려준 적립금을 쓴 주문이라 완료할 수 없어요");
         session.set(DbSession.ORDER_REASON_TYPE, "PAYMENT_APPROVED");
         int n = jdbc.sql("UPDATE orders SET status = 'ORDER_STATUS.PAID', paid_at = NOW(3), updated_by = ? WHERE order_id = ? AND status IN ('ORDER_STATUS.PENDING', 'ORDER_STATUS.EXPIRED')")
                 .params(by, orderId).update();
@@ -363,6 +366,8 @@ public class PaymentService {
                             AND c2.legal_business_day_seq = (SELECT c1.legal_business_day_seq FROM business_calendar c1 WHERE c1.calendar_date = CURDATE()) + 3),
                        updated_by = ?
                  WHERE order_id = ?""").params(by, orderId).update();
+        // 구매 적립 예정 (구매 확정 때 T3이 확정)
+        benefits.createPurchaseEarnings(orderId, by);
         // O-181: 결제한 SKU는 회원 장바구니에서 빼요
         jdbc.sql("DELETE FROM cart_item WHERE member_id = ? AND sku_id IN (SELECT sku_id FROM order_item WHERE order_id = ?)")
                 .params(customerId, orderId).update();
@@ -394,8 +399,9 @@ public class PaymentService {
                 long orderId = jdbc.sql("SELECT order_id FROM payment WHERE payment_id = ?").param(paymentId).query(Long.class).single();
                 session.set(DbSession.ORDER_REASON_TYPE, "PAYMENT_FAILED");
                 session.set(DbSession.ORDER_REASON, reason);
-                jdbc.sql("UPDATE orders SET status = 'ORDER_STATUS.CANCELED', updated_by = 'SYSTEM:PAYMENT' WHERE order_id = ? AND status = 'ORDER_STATUS.PENDING'")
+                int closed = jdbc.sql("UPDATE orders SET status = 'ORDER_STATUS.CANCELED', updated_by = 'SYSTEM:PAYMENT' WHERE order_id = ? AND status = 'ORDER_STATUS.PENDING'")
                         .param(orderId).update();
+                if (closed == 1) benefits.releaseUnpaid(orderId, "SYSTEM:PAYMENT");
             } else {
                 log.error("보상 취소 실패 (payment {}): {} {} → 관리자 확인 필요", paymentId, r.errorCode(), r.errorMessage());
                 jdbc.sql("""

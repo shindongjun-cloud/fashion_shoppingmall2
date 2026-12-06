@@ -1,7 +1,7 @@
 // 혜택 도메인 10개 (docs/design/reduced/07-benefit.md, BN 조건, 원본 유지 조건은 docs/design/07-benefit/03-integrity.md)
 const { C, G } = require('./h');
 const CP = 'COUPON_PURPOSE_TYPE', CK = 'COUPON_KIND_TYPE', CD = 'COUPON_DISCOUNT_TYPE', ET = 'POINT_EARN_TYPE', TX = 'POINT_TX_TYPE';
-const SINGLE_PURPOSE = `('${CP}.SIGNUP','${CP}.BIRTHDAY','${CP}.REGULAR','${CP}.COMPENSATION')`;
+const SINGLE_PURPOSE = `('${CP}.SIGNUP','${CP}.BIRTHDAY','${CP}.REGULAR')`;
 const ROUND_PURPOSE = `('${CP}.SIGNUP','${CP}.BIRTHDAY','${CP}.REGULAR')`;
 const NOT_SELF = (col) => `${col} IS NULL OR created_by <> CONCAT('ADMIN:', ${col})`;
 const END_OF_DAY = (col) => `${col} IS NULL OR DATE_FORMAT(${col}, '%H:%i:%s') = '23:59:59'`;
@@ -64,11 +64,12 @@ const specs = {
     cols: {
       coupon_purpose_type: C(CP, { nn: true }), coupon_kind_type: C(CK, { nn: true }), discount_type: C(CD, { nn: true }), target_scope_type: C('COUPON_SCOPE_TYPE', { nn: true }),
       validity_type: C('VALIDITY_TYPE', { nn: true }), issue_limit_type: C('ISSUE_LIMIT_TYPE', { nn: true }), status: C('COUPON_POLICY_STATUS', { def: 'DRAFT' }),
-      live_issue_purpose_key: `VARCHAR(71) GENERATED ALWAYS AS (CASE WHEN status = 'COUPON_POLICY_STATUS.ISSUING' AND coupon_purpose_type IN ${SINGLE_PURPOSE} THEN coupon_purpose_type END) STORED`,
+      // V31: 보상은 종류(주문·배송비)마다 1개 → '용도:종류'
+      live_issue_purpose_key: `VARCHAR(150) GENERATED ALWAYS AS (CASE WHEN status = 'COUPON_POLICY_STATUS.ISSUING' AND coupon_purpose_type IN ${SINGLE_PURPOSE} THEN coupon_purpose_type WHEN status = 'COUPON_POLICY_STATUS.ISSUING' AND coupon_purpose_type = '${CP}.COMPENSATION' THEN CONCAT(coupon_purpose_type, ':', coupon_kind_type) END) STORED`,
       coupon_policy_code: 'VARCHAR(30)', coupon_name: 'VARCHAR(100) NOT NULL', discount_value: 'INT NULL', max_discount_amount: 'BIGINT NULL', min_order_amount: 'BIGINT NOT NULL DEFAULT 0',
       is_sale_item_allowed: 'TINYINT(1) NOT NULL DEFAULT 0', is_first_purchase_only: 'TINYINT(1) NOT NULL DEFAULT 0', valid_days: 'INT NULL', display_text: 'VARCHAR(300) NULL',
     },
-    uk: [{ cols: ['coupon_policy_code'] }, { cols: ['live_issue_purpose_key'], note: 'BN-26 용도마다 발급 중 정책 1개' }, { cols: ['coupon_policy_id', 'coupon_purpose_type'], note: '발급 복합 FK 대상' }],
+    uk: [{ cols: ['coupon_policy_code'] }, { cols: ['live_issue_purpose_key'], note: 'BN-26 용도마다(보상은 종류마다) 발급 중 정책 1개' }, { cols: ['coupon_policy_id', 'coupon_purpose_type'], note: '발급 복합 FK 대상' }],
     ukNull: ['live_issue_purpose_key'],
     checks: [
       ['kind_discount', `(coupon_kind_type = '${CK}.SHIPPING' AND discount_type IN ('${CD}.AMOUNT','${CD}.FREE_SHIPPING')) OR (coupon_kind_type = '${CK}.ORDER' AND discount_type IN ('${CD}.RATE','${CD}.AMOUNT'))`, 'BN-18'],

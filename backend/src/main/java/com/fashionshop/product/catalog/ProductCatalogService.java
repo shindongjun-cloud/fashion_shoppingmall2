@@ -150,6 +150,17 @@ public class ProductCatalogService {
      * @param page 1부터
      */
     public Page<ProductCard> list(String categoryCode, String sort, int page) {
+        return list(categoryCode, null, sort, page);
+    }
+
+    /** keyword: 상품 이름·상품 번호에 들어 있는 글자 (대소문자 무시, 공백으로 나누면 모두 들어 있어야 해요) */
+    public Page<ProductCard> list(String categoryCode, String keyword, String sort, int page) {
+        java.util.List<String> words = keyword == null ? java.util.List.of()
+                : java.util.Arrays.stream(keyword.replaceAll("[%_\\\\]", " ").strip().split("\\s+")).filter(w -> !w.isEmpty()).limit(5)
+                        .map(w -> "%" + w + "%").toList();   // LIKE 특수 문자(% _ \)는 빼고 찾아요
+        String kw = " AND (p.product_name LIKE ? OR p.product_code LIKE ?)".repeat(words.size());
+        java.util.List<Object> kwParams = new java.util.ArrayList<>();
+        for (String w : words) { kwParams.add(w); kwParams.add(w); }
         String orderBy = switch (sort == null ? "new" : sort) {
             case "priceAsc" -> "price ASC, p.product_id DESC";
             case "priceDesc" -> "price DESC, p.product_id DESC";
@@ -161,10 +172,12 @@ public class ProductCatalogService {
                   JOIN category c ON c.category_id = p.category_id
                   LEFT JOIN category pc ON pc.category_id = c.parent_category_id
                  WHERE p.product_id IN (SELECT product_id FROM sellable_sku)
-                   AND (? IS NULL OR c.category_code = ? OR pc.category_code = ?)""";
+                   AND (? IS NULL OR c.category_code = ? OR pc.category_code = ?)""" + kw;
+        java.util.List<Object> base = new java.util.ArrayList<>(java.util.Arrays.asList(categoryCode, categoryCode, categoryCode));   // null 허용
+        base.addAll(kwParams);
 
         long total = jdbc.sql("WITH " + SELLABLE_SKU + " SELECT COUNT(*) " + from)
-                .params(categoryCode, categoryCode, categoryCode).query(Long.class).single();
+                .params(base.toArray()).query(Long.class).single();
 
         List<ProductCard> items = jdbc.sql("WITH " + SELLABLE_SKU + """
                 , card AS (
@@ -187,7 +200,7 @@ public class ProductCatalogService {
                  WHERE p.price IS NOT NULL
                  ORDER BY %s
                  LIMIT ? OFFSET ?""".formatted(CURRENT_PRICE, from, orderBy))
-                .params(categoryCode, categoryCode, categoryCode, PAGE_SIZE, (safePage - 1) * PAGE_SIZE)
+                .params(java.util.stream.Stream.concat(base.stream(), java.util.stream.Stream.of(PAGE_SIZE, (safePage - 1) * PAGE_SIZE)).toArray())
                 .query((rs, i) -> new ProductCard(rs.getString("product_code"), rs.getString("product_name"),
                         rs.getString("category_code"), rs.getString("category_name"), rs.getLong("price"),
                         rs.getString("image_url"), rs.getString("image_alt"), parseColors(rs.getString("colors")),

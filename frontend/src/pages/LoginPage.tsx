@@ -57,7 +57,9 @@ export default function LoginPage() {
       <p className="field-info">공용 컴퓨터에서는 체크하지 마세요. 체크하지 않으면 브라우저를 닫거나 12시간이 지나면 로그아웃돼요.</p>
       {error && <div className="form-error"><p>{error}</p></div>}
       <button type="submit" className="btn-main" disabled={busy}>{busy ? '확인 중…' : '로그인'}</button>
+      <p className="auth-alt"><Link to="/find-id">아이디 찾기</Link> · <Link to="/password-reset">비밀번호 재설정</Link></p>
       <p className="auth-alt">아직 회원이 아닌가요? <Link to="/signup">회원가입</Link></p>
+      <p className="auth-alt">비회원으로 주문했나요? <Link to="/guest/lookup">비회원 주문 조회</Link></p>
     </form>
   )
 }

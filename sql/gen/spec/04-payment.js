@@ -7,8 +7,9 @@ const groups = {
   PAYMENT_METHOD_TYPE: G('결제 수단 구분', 'PAYMENT', 'CARD:카드, EASY_PAY:간편결제'),
   PAYMENT_STATUS: G('결제 상태', 'PAYMENT', 'IN_PROGRESS:진행 중, DONE:완료, FAILED:실패, ABORTED:포기, EXPIRED:만료, UNKNOWN:확인 필요, PARTIAL_CANCELED:부분 취소, CANCELED:전체 취소'),
   FAIL_GUIDE_TYPE: G('고객 안내 구분', 'PAYMENT', 'OTHER_METHOD:다른 수단으로, RETRY:다시 시도, CARD_COMPANY:카드사 문의, CHECK_BALANCE:잔액 확인'),
-  CARD_ISSUER: G('카드사', 'PAYMENT', 'SHINHAN:신한카드, KB:KB국민카드, SAMSUNG:삼성카드, HYUNDAI:현대카드, LOTTE:롯데카드, HANA:하나카드, WOORI:우리카드, BC:BC카드, NH:NH농협카드', { manage: 'OPERATION', desc: '토스 카드사 코드와 대조 필요(검증 필요)' }),
-  CARD_TYPE: G('카드 구분', 'PAYMENT', 'CREDIT:신용, CHECK:체크, GIFT:기프트'),
+  // V19: 목록에 없는 카드사·구분을 받는 값(순서 999)
+  CARD_ISSUER: (g => (g.values.push(['ETC', '기타 카드사', { customer: '카드', desc: '토스 카드사 코드를 우리 목록에 없는 값으로 받은 경우', order: 999 }]), g))(G('카드사', 'PAYMENT', 'SHINHAN:신한카드, KB:KB국민카드, SAMSUNG:삼성카드, HYUNDAI:현대카드, LOTTE:롯데카드, HANA:하나카드, WOORI:우리카드, BC:BC카드, NH:NH농협카드', { manage: 'OPERATION', desc: '토스 카드사 코드와 대조 필요(검증 필요)' })),
+  CARD_TYPE: (g => (g.values.push(['UNKNOWN', '미확인', { desc: '토스가 카드 구분을 알려 주지 않은 경우(해외 카드 등)', order: 999 }]), g))(G('카드 구분', 'PAYMENT', 'CREDIT:신용, CHECK:체크, GIFT:기프트')),
   EASY_PAY_PROVIDER_TYPE: G('간편결제사 구분', 'PAYMENT', 'TOSSPAY:토스페이'),
   EASY_PAY_METHOD_TYPE: G('간편결제 수단 구분', 'PAYMENT', 'CARD:카드, ACCOUNT:계좌, BALANCE:충전금·포인트'),
   REFUND_METHOD_TYPE: G('환급 방식 구분', 'PAYMENT', 'PG_CANCEL:청구 취소, DIRECT_TRANSFER:직접 송금'),

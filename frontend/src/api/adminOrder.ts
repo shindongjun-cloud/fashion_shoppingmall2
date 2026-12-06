@@ -46,6 +46,7 @@ export type WaitingRow = {
   pickedCount: number
   boxSize: string | null
   addressChanged: boolean   // 송장 입력 뒤 배송지가 바뀜 → 송장 다시 출력
+  shipmentType: 'NORMAL' | 'EXCHANGE' | 'RETURN_BOUNCE' | 'RESEND'
 }
 
 export type PickItem = {
@@ -80,7 +81,7 @@ export type PickResult = { seq: number; skuCode: string; picked: number; total: 
 
 export type ShippingRow = {
   deliveryNo: string
-  deliveryStatus: 'WAITING' | 'PICKED_UP' | 'IN_TRANSIT' | 'OUT_FOR_DELIVERY' | 'DELIVERED'
+  deliveryStatus: 'WAITING' | 'PICKED_UP' | 'IN_TRANSIT' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'LOST' | 'BOUNCED'
   pickedUpAt: string | null       // 점검 필요 탭의 집하 지연은 비어 있어요
   deliveredAt: string | null
   orderNo: string
@@ -102,7 +103,11 @@ export type ShippingRow = {
   photoDestroyedAt: string | null // 보관 기간이 지나 파기됨
   photoDeleteDueDate: string | null
   trackingRegisteredAt: string | null // 송장 입력 시각 (집하 지연 판단 기준)
+  deliveryType: 'NORMAL' | 'EXCHANGE' | 'RETURN_BOUNCE' | 'RESEND'
 }
+
+/** 일반 배송이 아니면 줄에 붙는 표시 */
+export const SHIP_TYPE_LABEL: Record<string, string> = { EXCHANGE: '교환품', RETURN_BOUNCE: '반송', RESEND: '재발송' }
 
 export type BulkResult = { succeeded: string[]; failed: { key: string; message: string }[] }
 
@@ -148,7 +153,7 @@ export const registerTracking = (shipmentNo: string, trackingNo: string) =>
 export const pickUp = (shipmentNos: string[]) => postJson<BulkResult>('/api/admin/shipments/pick-up', { shipmentNos })
 export const deliver = (deliveryNos: string[], place: string, reason: string) =>
   postJson<BulkResult>('/api/admin/deliveries/deliver', { deliveryNos, place: place || null, reason })
-export const fetchShipping = (tab: 'SHIPPING' | 'DELIVERED' | 'ISSUE', q: OrderQuery) =>
+export const fetchShipping = (tab: 'SHIPPING' | 'DELIVERED' | 'ISSUE' | 'ACCIDENT', q: OrderQuery) =>
   getJson<Page<ShippingRow>>(`/api/admin/orders/shipping?${qs({ tab, ...q })}`)
 /** 포장 사진은 비공개라 관리자 로그인 쿠키로만 열려요 */
 export const packingPhotoUrl = (shipmentNo: string) => `/api/admin/shipments/${enc(shipmentNo)}/photo`
@@ -167,6 +172,33 @@ export async function packShipment(shipmentNo: string, boxSize: string, photo: F
 /** 미수령 신고 처리: 신고를 비우고(자동 확정 다시 진행) 처리 내용을 메모로 남겨요. 사유 필수 */
 export const resolveNotReceived = (deliveryNo: string, reason: string) =>
   postJson<void>(`/api/admin/deliveries/${enc(deliveryNo)}/not-received/resolve`, { reason })
+
+// ---------------------------------------------------------------- 배송 사고: 분실 → 재발송 / 분실 환불, 반송 (DeliveryAccidentController.java)
+export type LostItem = { orderItemSeq: number; productName: string; option: string; skuCode: string; paymentAmount: number; freeStock: number }
+export type Accident = {
+  deliveryNo: string
+  deliveryType: string
+  status: string
+  orderNo: string
+  pendingLost: LostItem[]          // 아직 재발송·환불을 정하지 않은 분실 상품
+  resendShipmentNo: string | null
+  refundClaimNo: string | null
+  bounceClaimNo: string | null
+}
+export type LostRefund = { claimNo: string; refundNo: string | null; amount: number; result: 'DONE' | 'FAILED' | 'UNKNOWN'; message: string }
+export const BOUNCE_REASONS = [
+  { value: 'REFUSED', label: '수취 거부' },
+  { value: 'UNKNOWN_ADDRESS', label: '주소 불명' },
+  { value: 'LONG_ABSENCE', label: '장기 부재' },
+]
+const accidentUrl = (deliveryNo: string, action: string) => `/api/admin/deliveries/${enc(deliveryNo)}/${action}`
+export const fetchAccident = (deliveryNo: string) => getJson<Accident>(accidentUrl(deliveryNo, 'accident'))
+export const markLost = (deliveryNo: string, reason: string) => postJson<void>(accidentUrl(deliveryNo, 'lost'), { reason })
+export const resendLost = (deliveryNo: string, reason: string) =>
+  postJson<{ shipmentNo: string }>(accidentUrl(deliveryNo, 'resend'), { reason })
+export const refundLost = (deliveryNo: string, reason: string) => postJson<LostRefund>(accidentUrl(deliveryNo, 'lost-refund'), { reason })
+export const markBounced = (deliveryNo: string, bounceReason: string, detail: string) =>
+  postJson<{ claimNo: string }>(accidentUrl(deliveryNo, 'bounce'), { bounceReason, detail })
 
 // ---------------------------------------------------------------- 결제 전액 취소 · 결제 확인 (AdminPaymentController.java)
 export type CancelResult = {
@@ -234,3 +266,68 @@ export type ClaimRow = {
 }
 export const fetchClaims = (q: OrderQuery) =>
   getJson<Page<ClaimRow>>(`/api/admin/claims?${qs({ from: q.from, to: q.to, keyword: q.keyword, page: q.page, size: q.size })}`)
+
+// ---------------------------------------------------------------- 전체 주문 조회 (AdminOrderQueryController.java)
+export type AllOrderRow = {
+  orderNo: string
+  orderedAt: string
+  paidAt: string | null
+  ordererName: string
+  orderName: string
+  itemsTotal: number
+  finalAmount: number
+  paymentMethod: string | null
+  paymentStatus: string | null
+  orderStatus: string
+  notShipped: number
+  shipping: number
+  delivered: number
+  confirmed: number
+  canceled: number
+  exchanged: number
+  returned: number
+  openClaims: number
+  openMemos: number
+}
+
+export type AdminOrderDetail = {
+  orderNo: string
+  status: string
+  orderedAt: string
+  paidAt: string | null
+  ordererName: string
+  ordererPhone: string
+  recipientName: string | null
+  recipientPhone: string | null
+  zipCode: string | null
+  itemsTotal: number
+  couponDiscount: number
+  pointUsed: number
+  shippingFee: number
+  surchargeFee: number
+  shippingDiscount: number
+  finalAmount: number
+  items: { seq: number; productCode: string; productName: string; colorName: string; sizeName: string; skuCode: string; imageUrl: string | null;
+    listPrice: number; salePrice: number; couponAmount: number; pointAmount: number; paymentAmount: number; status: string;
+    shipDueDate: string | null; deliveredAt: string | null; autoConfirmAt: string | null }[]
+  payments: { pgOrderNo: string; method: string; status: string; requestAmount: number; canceledTotal: number; cancelable: number;
+    approvedAt: string | null; failMessage: string | null }[]
+  refunds: { refundNo: string; type: string; status: string; total: number; createdAt: string; completedAt: string | null }[]
+  shipments: { shipmentNo: string; type: string; status: string; instructedAt: string; shippedAt: string | null; deliveryNo: string | null;
+    deliveryStatus: string | null; trackingNo: string | null; deliveredAt: string | null }[]
+  claims: import('./claim').ClaimInfo[]
+  memos: { seq: number; type: string; channel: string; content: string | null; writer: string; status: string; createdAt: string;
+    processor: string | null; processedAt: string | null }[]
+  history: { at: string; seq: number; before: string | null; after: string; reasonType: string | null; reason: string | null; by: string }[]
+}
+
+export const fetchAllOrders = (status: string, q: OrderQuery) => getJson<Page<AllOrderRow>>(`/api/admin/orders/all?${qs({ status, ...q })}`)
+export const fetchAdminOrderDetail = (orderNo: string) => getJson<AdminOrderDetail>(`/api/admin/orders/detail/${enc(orderNo)}`)
+export const addOrderMemo = (orderNo: string, type: string, channel: string, content: string) =>
+  postJson<void>(`/api/admin/orders/detail/${enc(orderNo)}/memos`, { type, channel, content })
+export const doneOrderMemo = (orderNo: string, seq: number) => postJson<void>(`/api/admin/orders/detail/${enc(orderNo)}/memos/${seq}/done`, {})
+export const MEMO_TYPE_LABEL: Record<string, string> = {
+  INQUIRY: '고객 문의', COMPLAINT: '불만·분쟁', DELIVERY_ISSUE: '배송 문제', FRAUD_SUSPECT: '부정 주문 의심', ETC: '기타',
+  SHIP_HOLD: '출고 보류', CLAIM_REFUND: '클레임·환불', SOLD_OUT_AFTER_SALE: '판매 후 품절',
+}
+export const CHANNEL_LABEL: Record<string, string> = { NONE: '해당 없음', PHONE: '전화', CHAT: '채팅', EMAIL: '이메일', QNA: '1:1 문의' }

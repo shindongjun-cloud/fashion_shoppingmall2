@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
+import ProductReviews from './ProductReviews'
 import { ApiError } from '../api/auth'
 import { useCart } from '../cart/CartContext'
 import { fetchProduct, formatPrice, NotFoundError, type ProductDetail } from '../api/product'
@@ -186,6 +187,8 @@ export default function ProductDetailPage() {
           </div>
         </section>
       )}
+
+      <ProductReviews productCode={product.productCode} />
     </article>
   )
 }

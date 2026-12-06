@@ -84,9 +84,11 @@ public class AdminSessionService {
         boolean pwOk = password != null && r.get("password_hash") != null && passwordEncoder.matches(password, (String) r.get("password_hash"));
         boolean registered = "ADMIN_STATUS.REGISTERED".equals(status);
         // 등록 상태(임시 비밀번호)는 아직 OTP가 없어서 비밀번호만 봐요
-        boolean otpOk = registered || (r.get("otp_secret_encrypted") != null
-                && Totp.verify(crypto.decrypt((byte[]) r.get("otp_secret_encrypted")), otp, Instant.now()));
         dbSession.set(DbSession.ADMIN_ID, adminId);
+        // 비밀번호가 맞을 때만 OTP 칸을 남겨요(재사용 방지, V32). 이미 쓴 코드는 틀린 것으로 봐요
+        boolean otpOk = registered || (r.get("otp_secret_encrypted") != null && (pwOk
+                ? Totp.verifyOnce(jdbc, adminId, crypto.decrypt((byte[]) r.get("otp_secret_encrypted")), otp, Instant.now())
+                : Totp.verify(crypto.decrypt((byte[]) r.get("otp_secret_encrypted")), otp, Instant.now())));
         if (!pwOk || !otpOk) {
             int fails = ((Number) r.get("fail_count")).intValue() + 1;
             boolean lock = fails >= FAIL_LIMIT && !registered;
@@ -163,8 +165,8 @@ public class AdminSessionService {
     public void reverify(ActiveAdmin admin, String otp) {
         byte[] enc = jdbc.sql("SELECT otp_secret_encrypted FROM admin WHERE admin_id = ?").param(admin.adminId())
                 .query(byte[].class).single();
-        if (enc == null || !Totp.verify(crypto.decrypt(enc), otp, Instant.now())) {
-            throw new BusinessRuleException("OTP 코드가 맞지 않아요");
+        if (enc == null || !Totp.verifyOnce(jdbc, admin.adminId(), crypto.decrypt(enc), otp, Instant.now())) {
+            throw new BusinessRuleException("OTP 코드가 맞지 않아요(이미 쓴 코드는 다시 쓸 수 없어요. 다음 코드를 기다려 주세요)");
         }
         jdbc.sql("UPDATE admin_session SET mfa_verified_at = NOW(3), updated_by = ? WHERE admin_session_id = ?")
                 .params("ADMIN:" + admin.adminId(), admin.sessionId()).update();

@@ -1,12 +1,12 @@
 -- =====================================================================
--- 10_admin.sql : 테이블 8개 · 123칸 (MySQL 8.4, 축소 설계)
+-- 10_admin.sql : 테이블 8개 · 124칸 (MySQL 8.4, 축소 설계)
 -- 설계: docs/design/reduced/10-admin.md
 -- 이 파일은 sql/gen/generate.js가 만듭니다. 직접 고치지 말고 문서·spec을 고친 뒤 다시 만드세요.
 -- FK는 90_foreign_keys.sql, 트리거는 91_triggers.sql에 있습니다.
 -- =====================================================================
 SET NAMES utf8mb4;
 
--- 관리자 (25칸)
+-- 관리자 (26칸)
 CREATE TABLE admin (
   admin_id                         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '관리자ID: 다른 도메인의 승인자·판정자·작업자 칸이 가리켜요',
   admin_type                       VARCHAR(71) NOT NULL COMMENT '관리자 구분: 직원 또는 시스템. 시스템은 로그인·역할이 없어요(주문 만료 작업, 결제 대사 작업 등)',
@@ -24,6 +24,7 @@ CREATE TABLE admin (
   last_login_at                    DATETIME(3) NULL COMMENT '마지막 로그인 일시: 90일이 지나면 자동 정지',
   otp_secret_encrypted             VARBINARY(1024) NULL COMMENT 'OTP 비밀값 암호문: OTP 앱 1개(2단계 인증 수단 테이블 대신). 직원이 사용이면 필수. 분실하면 최고 관리자가 비워요(복구 코드 대신)',
   otp_registered_at                DATETIME(3) NULL COMMENT 'OTP 등록 일시: 등록을 마친 때. 휴대폰을 바꾸면 새로 바뀌어요',
+  otp_last_used_step               BIGINT NULL COMMENT 'OTP 마지막 사용 칸: 마지막으로 받아 준 OTP의 30초 칸 번호. 이 칸 이하의 코드는 다시 받지 않아요(재사용 방지, V32)',
   security_pledge_terms_id         BIGINT UNSIGNED NULL COMMENT '보안 서약 약관ID: 동의한 서약문 버전(약관 구분이 "관리자 보안 서약"인 약관, C-87). 새 버전이 나오면 다음 로그인 때 다시 받아요',
   security_pledge_agreed_at        DATETIME(3) NULL COMMENT '보안 서약 동의 일시: 직원이 사용이면 필수',
   status                           VARCHAR(71) NOT NULL DEFAULT 'ADMIN_STATUS.REGISTERED' COMMENT '관리자 상태: 등록(임시 비밀번호 발급, 첫 로그인 전), 사용, 잠금, 정지, 퇴사',
@@ -211,6 +212,7 @@ CREATE TABLE member_notification (
   updated_by                       VARCHAR(50) NOT NULL COMMENT '수정자: 마지막으로 수정한 사용자',
   PRIMARY KEY (member_notification_id),
   UNIQUE KEY uk_member_notification_1 ((CASE WHEN notification_type = 'NOTIFICATION_TYPE.POINT_EXPIRE_SOON' THEN customer_id END), (CASE WHEN notification_type = 'NOTIFICATION_TYPE.POINT_EXPIRE_SOON' THEN notice_base_date END)) /* AD-76 소멸 예정 알림은 한 번만 */,
+  UNIQUE KEY uk_member_notification_2 ((CASE WHEN notification_type = 'NOTIFICATION_TYPE.CONFIRM_SOON' THEN order_id END), (CASE WHEN notification_type = 'NOTIFICATION_TYPE.CONFIRM_SOON' THEN notice_base_date END)) /* O-140 확정 예정 알림은 한 번만 */,
   KEY ix_member_notification_1 (customer_id, created_at),
   KEY ix_member_notification_2 (order_id),
   KEY ix_member_notification_3 (claim_id),

@@ -8,6 +8,8 @@ import java.time.Instant;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.springframework.jdbc.core.simple.JdbcClient;
+
 /**
  * OTP(시간 기반 일회용 비밀번호, RFC 6238). Google Authenticator·Microsoft Authenticator 같은 앱이 쓰는 방식이에요.
  * - 비밀값(Base32 글자)을 서버와 OTP 앱이 함께 갖고, 30초마다 둘이 같은 6자리 숫자를 계산해요.
@@ -36,17 +38,33 @@ public final class Totp {
 
     /** 입력한 코드가 맞나 (지금 ± 30초) */
     public static boolean verify(String base32Secret, String input, Instant now) {
-        if (base32Secret == null || input == null) return false;
+        return matchedStep(base32Secret, input, now) >= 0;
+    }
+
+    /** 맞으면 그 코드의 30초 칸 번호, 틀리면 -1 (재사용 방지에 써요) */
+    public static long matchedStep(String base32Secret, String input, Instant now) {
+        if (base32Secret == null || input == null) return -1;
         String digits = input.replaceAll("\\s", "");
-        if (!digits.matches("\\d{" + DIGITS + "}")) return false;
+        if (!digits.matches("\\d{" + DIGITS + "}")) return -1;
         byte[] key = Base32.decode(base32Secret);
         long step = now.getEpochSecond() / STEP_SECONDS;
-        boolean ok = false;
+        long matched = -1;
         for (long s = step - 1; s <= step + 1; s++) {
             // 시간 차로 맞는 칸을 짐작하지 못하게 세 칸을 모두 비교해요
-            ok |= java.security.MessageDigest.isEqual(code(key, s).getBytes(), digits.getBytes());
+            if (java.security.MessageDigest.isEqual(code(key, s).getBytes(), digits.getBytes())) matched = s;
         }
-        return ok;
+        return matched;
+    }
+
+    /**
+     * 코드 확인 + 재사용 방지 (V32): 맞고, 그 칸이 마지막으로 받아 준 칸보다 뒤일 때만 받아 주고 칸을 남겨요.
+     * 한 줄 UPDATE라 같은 코드가 동시에 와도 한 번만 통과해요. 같은(또는 더 이전) 코드를 다시 넣으면 false
+     */
+    public static boolean verifyOnce(JdbcClient jdbc, long adminId, String base32Secret, String input, Instant now) {
+        long step = matchedStep(base32Secret, input, now);
+        if (step < 0) return false;
+        return jdbc.sql("UPDATE admin SET otp_last_used_step = ? WHERE admin_id = ? AND (otp_last_used_step IS NULL OR otp_last_used_step < ?)")
+                .params(step, adminId, step).update() == 1;
     }
 
     /** OTP 앱에 등록하는 주소 (QR 코드 내용과 같아요) */

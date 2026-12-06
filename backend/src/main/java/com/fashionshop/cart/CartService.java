@@ -21,7 +21,7 @@ import com.fashionshop.product.catalog.ProductCatalogService.SellableSku;
  * - 같은 SKU를 다시 담으면 수량만 늘어요. 수량 1~99, 회원당 최대 100종
  * - 장바구니는 재고를 잡아 두지 않아요(예약은 주문할 때). 그래서 볼 때마다 지금 가격·재고로 다시 계산해요
  * - 1회 최대 구매 수량(상품별)은 주문할 때 막고, 장바구니에서는 미리 알려만 줘요
- * - 마지막으로 담은 지 30일이 지난 줄은 지워요 (지금은 장바구니를 열 때 정리, 매일 작업은 배포 때)
+ * - 마지막으로 담은 지 30일이 지난 줄은 지워요 (장바구니를 열 때 + 매일 새벽 {@link CartJobs})
  */
 @Service
 public class CartService {
@@ -35,7 +35,12 @@ public class CartService {
     /** 장바구니 한 줄 (화면용). price·available은 판매가 끝났으면 null. lineTotal = 가격 × 수량 (판매 끝났으면 0) */
     public record CartLine(String skuCode, String productCode, String productName, String colorCode, String colorName,
                            String sizeName, String imageUrl, Long price, int quantity, boolean selected, Integer available,
-                           int maxOrderQuantity, LineState state, String message, long lineTotal) {
+                           int maxOrderQuantity, LineState state, String message, long lineTotal, String agentName) {
+        /** 에이전트가 담았고 아직 그 에이전트가 관리하는 줄이면 에이전트 서비스 이름 ("○○ 에이전트가 담음") */
+        CartLine withAgent(String name) {
+            return new CartLine(skuCode, productCode, productName, colorCode, colorName, sizeName, imageUrl, price, quantity, selected, available,
+                    maxOrderQuantity, state, message, lineTotal, name);
+        }
     }
 
     /** 합계는 "선택했고 주문할 수 있는 줄"만 */
@@ -54,6 +59,12 @@ public class CartService {
         this.catalog = catalog;
     }
 
+    /** 모든 회원의 30일 지난 줄 정리 (매일 작업). @return 지운 줄 수 */
+    @Transactional
+    public int purgeExpired() {
+        return jdbc.sql("DELETE FROM cart_item WHERE last_added_at < NOW(3) - INTERVAL " + KEEP_DAYS + " DAY").update();
+    }
+
     // ---------------------------------------------------------------- 보기
 
     @Transactional
@@ -65,7 +76,15 @@ public class CartService {
                  WHERE c.member_id = ? ORDER BY c.last_added_at DESC, k.sku_code""")
                 .param(memberId)
                 .query((rs, i) -> new Item(rs.getString(1), rs.getInt(2), rs.getBoolean(3))).list();
-        return describe(items);
+        CartView v = describe(items);
+        Map<String, String> agentNames = new HashMap<>();
+        jdbc.sql("""
+                SELECT k.sku_code, ac.service_name FROM cart_item c JOIN sku k ON k.sku_id = c.sku_id
+                  JOIN member_agent_grant g ON g.agent_grant_id = c.first_agent_grant_id JOIN agent_client ac ON ac.agent_client_id = g.agent_client_id
+                 WHERE c.member_id = ? AND c.is_agent_managed = 1""").param(memberId)
+                .query((rs, i) -> agentNames.put(rs.getString(1), rs.getString(2))).list();
+        if (agentNames.isEmpty()) return v;
+        return new CartView(v.lines().stream().map(l -> l.withAgent(agentNames.get(l.skuCode()))).toList(), v.selectedCount(), v.selectedTotal(), v.totalQuantity());
     }
 
     /** 비회원: 브라우저에 있는 목록을 지금 가격·재고로 보여 줘요 (저장은 안 해요). 없는 SKU 코드는 빠져요 */
@@ -113,6 +132,7 @@ public class CartService {
                 SellableSku sku = sellable(skuCode);
                 if (quantity > sku.available()) throw new BusinessRuleException("재고가 " + sku.available() + "개 남았어요");
             }
+            logCustomerChange(memberId, List.of(skuId), "CUSTOMER_EDIT", quantity);
             jdbc.sql("UPDATE cart_item SET cart_quantity = ?, is_agent_managed = 0, updated_by = ? WHERE member_id = ? AND sku_id = ?")
                     .params(quantity, by, memberId, skuId).update();
         }
@@ -134,6 +154,9 @@ public class CartService {
     @Transactional
     public CartView remove(long memberId, List<String> skuCodes) {
         if (skuCodes != null && !skuCodes.isEmpty()) {
+            List<Long> ids = jdbc.sql("SELECT c.sku_id FROM cart_item c JOIN sku k ON k.sku_id = c.sku_id WHERE c.member_id = :m AND k.sku_code IN (:codes)")
+                    .param("m", memberId).param("codes", skuCodes).query(Long.class).list();
+            logCustomerChange(memberId, ids, "CUSTOMER_REMOVE", 0);
             jdbc.sql("DELETE c FROM cart_item c JOIN sku k ON k.sku_id = c.sku_id WHERE c.member_id = :m AND k.sku_code IN (:codes)")
                     .param("m", memberId).param("codes", skuCodes).update();
         }
@@ -177,6 +200,22 @@ public class CartService {
     }
 
     // ---------------------------------------------------------------- 내부
+
+    /**
+     * 고객이 에이전트가 담은 줄을 고치거나 빼면 에이전트 변경 기록에 남겨요(AG-48).
+     * "고객이 뺌"은 같은 에이전트가 7일 동안 같은 상품을 다시 담지 못하게 하는 근거예요
+     */
+    private void logCustomerChange(long memberId, List<Long> skuIds, String action, int after) {
+        if (skuIds.isEmpty()) return;
+        jdbc.sql("""
+                INSERT INTO agent_cart_change_log (member_id, sku_id, agent_grant_id, agent_client_id, change_action_type, before_quantity, after_quantity,
+                                                   created_by, updated_by)
+                SELECT c.member_id, c.sku_id, g.agent_grant_id, g.agent_client_id, :action, c.cart_quantity, :after, :by, :by
+                  FROM cart_item c JOIN member_agent_grant g ON g.agent_grant_id = c.first_agent_grant_id
+                 WHERE c.member_id = :m AND c.sku_id IN (:ids) AND c.first_added_by_type = 'ACTOR_TYPE.AGENT'""")
+                .param("action", "AGENT_CART_ACTION_TYPE." + action).param("after", after).param("by", "CUSTOMER:" + memberId)
+                .param("m", memberId).param("ids", skuIds).update();
+    }
 
     private SellableSku sellable(String skuCode) {
         SellableSku sku = catalog.findSellableSkuByCode(skuCode)
@@ -264,7 +303,7 @@ public class CartService {
             }
             lines.add(new CartLine(f.skuCode(), f.productCode(), f.productName(), f.colorCode(), f.colorName(), f.sizeName(),
                     f.imageUrl(), f.price(), it.quantity(), it.selected() == null || it.selected(), f.available(), f.maxQty(),
-                    state, message, f.price() == null ? 0 : f.price() * it.quantity()));
+                    state, message, f.price() == null ? 0 : f.price() * it.quantity(), null));
         }
         int selectedCount = 0;
         long total = 0;

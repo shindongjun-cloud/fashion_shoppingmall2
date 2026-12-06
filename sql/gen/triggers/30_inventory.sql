@@ -171,6 +171,15 @@ BEGIN
     IF NEW.status = 'SHIPMENT_STATUS.PICKING' AND OLD.status = 'SHIPMENT_STATUS.PACKED' THEN
       SET NEW.packed_at = NULL, NEW.packing_photo_url = NULL;
     END IF;
+    -- IV-86: 포장 완료 전 모든 출고 상품의 피킹 일시·위치 필수 (V21 추가)
+    IF NEW.status = 'SHIPMENT_STATUS.PACKED' THEN
+      SELECT COUNT(*) INTO v_bad FROM shipment_item si
+       WHERE si.shipment_id = NEW.shipment_id AND si.status = 'SHIPMENT_ITEM_STATUS.WAITING'
+         AND (si.picked_at IS NULL OR si.pick_confirm_type IS NULL);
+      IF v_bad > 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '[T17] 피킹하지 않은 상품이 있어서 포장 완료할 수 없어요 (IV-86)';
+      END IF;
+    END IF;
     IF NEW.status = 'SHIPMENT_STATUS.SHIPPED' THEN
       SELECT COUNT(*) INTO v_bad FROM shipment_item si
         LEFT JOIN order_item oi ON oi.order_id = si.order_id AND oi.order_item_seq = si.order_item_seq

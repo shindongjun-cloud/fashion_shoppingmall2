@@ -1,5 +1,5 @@
 -- =====================================================================
--- 01_common_code.sql : 공통 코드 그룹 159개 · 코드 724개 (축소 설계)
+-- 01_common_code.sql : 공통 코드 그룹 159개 · 코드 727개 (축소 설계)
 -- 이 파일은 sql/gen/generate.js가 sql/gen/spec 의 groups에서 만듭니다.
 -- 실행 순서: ddl 00 → 01~11 → 90 → 91 → 이 파일
 -- =====================================================================
@@ -302,6 +302,7 @@ VALUES
 ('ORDER_ITEM_STATUS_REASON_TYPE.CREATED','ORDER_ITEM_STATUS_REASON_TYPE','CREATED','주문 생성',NULL,NULL,10,NULL,@by,@by),
 ('ORDER_ITEM_STATUS_REASON_TYPE.PAID','ORDER_ITEM_STATUS_REASON_TYPE','PAID','결제 완료',NULL,NULL,20,NULL,@by,@by),
 ('ORDER_ITEM_STATUS_REASON_TYPE.PREPARE','ORDER_ITEM_STATUS_REASON_TYPE','PREPARE','출고 준비',NULL,NULL,30,NULL,@by,@by),
+('ORDER_ITEM_STATUS_REASON_TYPE.SHIPMENT_CANCEL','ORDER_ITEM_STATUS_REASON_TYPE','SHIPMENT_CANCEL','출고 취소',NULL,'출고 지시를 취소해 상품 준비 중 → 결제 완료로 되돌림. 사유 상세 필수',35,NULL,@by,@by),
 ('ORDER_ITEM_STATUS_REASON_TYPE.SHIPPED','ORDER_ITEM_STATUS_REASON_TYPE','SHIPPED','출고',NULL,NULL,40,NULL,@by,@by),
 ('ORDER_ITEM_STATUS_REASON_TYPE.DELIVERED','ORDER_ITEM_STATUS_REASON_TYPE','DELIVERED','배송 완료',NULL,NULL,50,NULL,@by,@by),
 ('ORDER_ITEM_STATUS_REASON_TYPE.CUSTOMER_CONFIRM','ORDER_ITEM_STATUS_REASON_TYPE','CUSTOMER_CONFIRM','고객 확정',NULL,NULL,60,NULL,@by,@by),
@@ -364,9 +365,11 @@ VALUES
 ('CARD_ISSUER.WOORI','CARD_ISSUER','WOORI','우리카드',NULL,NULL,70,NULL,@by,@by),
 ('CARD_ISSUER.BC','CARD_ISSUER','BC','BC카드',NULL,NULL,80,NULL,@by,@by),
 ('CARD_ISSUER.NH','CARD_ISSUER','NH','NH농협카드',NULL,NULL,90,NULL,@by,@by),
+('CARD_ISSUER.ETC','CARD_ISSUER','ETC','기타 카드사','카드','토스 카드사 코드를 우리 목록에 없는 값으로 받은 경우',999,NULL,@by,@by),
 ('CARD_TYPE.CREDIT','CARD_TYPE','CREDIT','신용',NULL,NULL,10,NULL,@by,@by),
 ('CARD_TYPE.CHECK','CARD_TYPE','CHECK','체크',NULL,NULL,20,NULL,@by,@by),
 ('CARD_TYPE.GIFT','CARD_TYPE','GIFT','기프트',NULL,NULL,30,NULL,@by,@by),
+('CARD_TYPE.UNKNOWN','CARD_TYPE','UNKNOWN','미확인',NULL,'토스가 카드 구분을 알려 주지 않은 경우(해외 카드 등)',999,NULL,@by,@by),
 ('EASY_PAY_PROVIDER_TYPE.TOSSPAY','EASY_PAY_PROVIDER_TYPE','TOSSPAY','토스페이',NULL,NULL,10,NULL,@by,@by),
 ('EASY_PAY_METHOD_TYPE.CARD','EASY_PAY_METHOD_TYPE','CARD','카드',NULL,NULL,10,NULL,@by,@by),
 ('EASY_PAY_METHOD_TYPE.ACCOUNT','EASY_PAY_METHOD_TYPE','ACCOUNT','계좌',NULL,NULL,20,NULL,@by,@by),

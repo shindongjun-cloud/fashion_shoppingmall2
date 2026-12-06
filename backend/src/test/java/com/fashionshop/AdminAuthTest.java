@@ -31,6 +31,7 @@ class AdminAuthTest extends IntegrationTest {
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
     @Autowired AdminAccountService admins;
+    @Autowired com.fashionshop.admin.AdminStaffService staff;
     @Autowired CustomerAccountService customers;
     @Autowired CryptoService crypto;
     @Autowired com.fashionshop.demo.DemoProductSeeder productSeeder;
@@ -85,6 +86,63 @@ class AdminAuthTest extends IntegrationTest {
     }
 
     @Test
+    void 최고_관리자가_잠금을_풀거나_비밀번호_OTP를_초기화한다() throws Exception {
+        activeAdmin("CS");
+        String email = jdbc.queryForObject("""
+                SELECT a.login_email FROM admin_session s JOIN admin a USING (admin_id) ORDER BY s.admin_session_id DESC LIMIT 1""", String.class);
+        long id = jdbc.queryForObject("SELECT admin_id FROM admin WHERE login_email = ?", Long.class, email);
+        TestBrowser x = new TestBrowser(port);
+        for (int i = 1; i <= 5; i++) x.post("/api/admin/login", login(email, NEW_PW, "000000"));
+        assertThat(jdbc.queryForObject("SELECT status FROM admin WHERE admin_id = ?", String.class, id)).isEqualTo("ADMIN_STATUS.LOCKED");
+
+        long superId = superAdmin();
+        var sup = new com.fashionshop.admin.AdminSessionService.ActiveAdmin(superId, 0, "SUPER", true, false, true, true);
+        var cs = new com.fashionshop.admin.AdminSessionService.ActiveAdmin(id, 0, "CS", false, false, true, true);
+        assertThatThrownBy(() -> staff.list(cs)).hasMessageContaining("AD-14");
+        assertThatThrownBy(() -> staff.unlock(sup, superId, "본인", null)).hasMessageContaining("AD-18");
+        assertThatThrownBy(() -> staff.unlock(sup, id, " ", null)).hasMessageContaining("사유");
+        assertThat(staff.list(sup)).anySatisfy(r -> assertThat(r.adminId() == id && r.status().equals("LOCKED")).isTrue());
+        // 10분 안 OTP가 없으면 다시 물어봐요
+        var stale = new com.fashionshop.admin.AdminSessionService.ActiveAdmin(superId, 0, "SUPER", true, false, true, false);
+        assertThatThrownBy(() -> staff.unlock(stale, id, "전화 확인", null)).hasMessageContaining("OTP_REQUIRED");
+
+        // 잠금 풀기 → 사용, 실패 0 → 원래 비밀번호 + (다음 칸) OTP로 들어와요
+        staff.unlock(sup, id, "전화로 본인 확인", null);
+        assertThat(jdbc.queryForMap("SELECT status, fail_count FROM admin WHERE admin_id = ?", id))
+                .containsEntry("status", "ADMIN_STATUS.ACTIVE").containsEntry("fail_count", 0);
+        assertThat(x.post("/api/admin/login", login(email, NEW_PW, Totp.codeAt(otpSecretOf(email), Instant.now().plusSeconds(30)))).body()).contains("DONE");
+
+        // 초기화 → 임시 비밀번호 한 번, 그걸로 들어오면 첫 설정 화면
+        var r = staff.reissue(sup, id, "OTP 휴대폰 분실", null);
+        assertThat(r.tempPassword()).hasSize(14).matches(".*[A-Za-z].*").matches(".*[0-9].*");
+        assertThat(jdbc.queryForObject("SELECT status FROM admin WHERE admin_id = ?", String.class, id)).isEqualTo("ADMIN_STATUS.REGISTERED");
+        assertThat(new TestBrowser(port).post("/api/admin/login", login(email, r.tempPassword(), null)).body()).contains("SETUP");
+    }
+
+    @Test
+    void 믿는_프록시가_보낸_고객_IP를_써요() throws Exception {
+        // 테스트 클라이언트(127.0.0.1)는 믿는 프록시라 X-Forwarded-For의 IP가 접속 IP가 돼요 → 허용 IP가 아니라고 표시
+        String email = newRegistered("CS");
+        var r = new TestBrowser(port).post("/api/admin/login", login(email, TEMP, null), "X-Forwarded-For", "203.0.113.9");
+        assertThat(r.body()).contains("SETUP");
+        assertThat(jdbc.queryForMap("""
+                SELECT s.ip_masked, s.is_allowed_ip FROM admin_session s JOIN admin a USING (admin_id) WHERE a.login_email = ? ORDER BY s.admin_session_id DESC LIMIT 1""", email))
+                .containsEntry("is_allowed_ip", false).extractingByKey("ip_masked").isEqualTo("203.0.*.*");
+    }
+
+    @Test
+    void OTP는_같은_코드를_두_번_못_쓴다() {
+        long id = jdbc.queryForObject("SELECT admin_id FROM admin WHERE login_email = ?", Long.class, newRegistered("CS"));
+        String secret = Totp.newSecret();
+        Instant now = Instant.now();
+        String code = Totp.codeAt(secret, now);
+        assertThat((Totp.verifyOnce(jdbcClient, id, secret, code, now))).isTrue();
+        assertThat((Totp.verifyOnce(jdbcClient, id, secret, code, now))).isFalse();                       // 같은 코드
+        assertThat((Totp.verifyOnce(jdbcClient, id, secret, Totp.codeAt(secret, now.minusSeconds(30)), now))).isFalse();   // 이전 코드
+        assertThat((Totp.verifyOnce(jdbcClient, id, secret, Totp.codeAt(secret, now.plusSeconds(30)), now))).isTrue();     // 다음 코드
+    }
+
+    @Test
     void OTP_계산은_표준_예시와_같다() {
         // RFC 6238 부록 B: 비밀값 "12345678901234567890", 59초 → 94287082 (끝 6자리 287082)
         String secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
@@ -125,7 +183,9 @@ class AdminAuthTest extends IntegrationTest {
         // 이제는 새 비밀번호 + OTP가 있어야 들어와요
         TestBrowser again = new TestBrowser(port);
         assertThat(again.post("/api/admin/login", login(email, NEW_PW, null)).statusCode()).isEqualTo(400);
-        var in = again.post("/api/admin/login", login(email, NEW_PW, Totp.codeAt(secret, Instant.now())));
+        // OTP 재사용 방지(V32): 설정 때 쓴 코드는 다시 못 써요(실패로 셈) → 다음 30초 칸 코드로 들어와요
+        assertThat(again.post("/api/admin/login", login(email, NEW_PW, ok)).body()).contains("(2/5)");
+        var in = again.post("/api/admin/login", login(email, NEW_PW, Totp.codeAt(secret, Instant.now().plusSeconds(30))));
         assertThat(in.statusCode()).isEqualTo(200);
         assertThat(in.body()).contains("DONE");
         assertThat(again.post("/api/admin/logout", "{}").statusCode()).isEqualTo(204);
@@ -184,7 +244,7 @@ class AdminAuthTest extends IntegrationTest {
                 UPDATE admin_session SET mfa_verified_at = NOW(3) - INTERVAL 11 MINUTE
                  WHERE admin_id = (SELECT admin_id FROM admin WHERE login_email = ?) AND status = 'ADMIN_SESSION_STATUS.ACTIVE'""", email);
         assertThat(b.post(path, "{\"reasonType\":\"REFUND\"}").body()).contains("OTP_REQUIRED");
-        assertThat(b.post(path, "{\"reasonType\":\"REFUND\",\"otp\":\"" + Totp.codeAt(otpSecretOf(email), Instant.now()) + "\"}").statusCode())
+        assertThat(b.post(path, "{\"reasonType\":\"REFUND\",\"otp\":\"" + Totp.codeAt(otpSecretOf(email), Instant.now().plusSeconds(30)) + "\"}").statusCode())
                 .isEqualTo(200);
 
         // 허용 IP가 아닌 세션은 막혀요 (AD-48)

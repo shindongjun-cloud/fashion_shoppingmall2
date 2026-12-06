@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import type { Page } from '../api/admin'
-import { deliver, fetchShipping, packingPhotoUrl, resolveNotReceived, type BulkResult, type ShippingRow } from '../api/adminOrder'
+import { CANCEL_ROLES, SHIP_TYPE_LABEL, deliver, fetchShipping, packingPhotoUrl, resolveNotReceived, type BulkResult, type ShippingRow } from '../api/adminOrder'
+import AccidentDialog from './AccidentDialog'
 import { BulkResultBox, ListTools, Pager, SearchPanel } from './orderUi'
 import { ORDER_KEYWORDS, shortDt, useOrderQuery, type KeywordOption } from './orderQuery'
 import { useAdmin } from './useAdmin'
 
 const SHIP_ROLES = ['SUPER', 'WAREHOUSE']
-type Tab = 'SHIPPING' | 'DELIVERED' | 'ISSUE'
+type Tab = 'SHIPPING' | 'DELIVERED' | 'ISSUE' | 'ACCIDENT'
 const ISSUE_LABEL: Record<NonNullable<ShippingRow['issue']>, string> = {
   NOT_RECEIVED: '고객 미수령 신고', PICKUP_OVERDUE: '집하 지연', STALLED: '배송 정체',
 }
@@ -18,7 +19,7 @@ const ISSUE_HELP: Record<NonNullable<ShippingRow['issue']>, string> = {
   STALLED: '집하 뒤 며칠째 배송 완료가 아니에요. 택배사 조회 확인',
 }
 const STATUS: Record<ShippingRow['deliveryStatus'], string> = {
-  WAITING: '집하 전', PICKED_UP: '집하 완료', IN_TRANSIT: '이동 중', OUT_FOR_DELIVERY: '배송 출발', DELIVERED: '배송 완료',
+  WAITING: '집하 전', PICKED_UP: '집하 완료', IN_TRANSIT: '이동 중', OUT_FOR_DELIVERY: '배송 출발', DELIVERED: '배송 완료', LOST: '분실', BOUNCED: '반송',
 }
 const PLACES = [
   { value: '', label: '모름(선택 안 함)' },
@@ -46,7 +47,10 @@ export default function AdminShippingPage() {
   const canShip = SHIP_ROLES.includes(me?.roleCode ?? '')
   const [params, setParams] = useSearchParams()
   const tabParam = params.get('tab')
-  const tab: Tab = tabParam === 'DELIVERED' || tabParam === 'ISSUE' ? tabParam : 'SHIPPING'
+  const tab: Tab = tabParam === 'DELIVERED' || tabParam === 'ISSUE' || tabParam === 'ACCIDENT' ? tabParam : 'SHIPPING'
+  const canAccident = CANCEL_ROLES.includes(me?.roleCode ?? '')
+  const [accident, setAccident] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [resolving, setResolving] = useState<ShippingRow | null>(null)
   const [resolveReason, setResolveReason] = useState('')
   const [query, setQuery] = useOrderQuery()
@@ -127,6 +131,11 @@ export default function AdminShippingPage() {
       <SearchPanel query={query} onSearch={setQuery} dateLabel="배송 시작일" keywordOptions={KEYWORDS} />
 
       <BulkResultBox result={result} onClose={() => setResult(null)} />
+      {notice && <div className="form-ok"><p>{notice}</p><button type="button" className="btn-sub" onClick={() => setNotice(null)}>닫기</button></div>}
+      {accident && (
+        <AccidentDialog deliveryNo={accident} onClose={() => setAccident(null)}
+          onDone={(m) => { setAccident(null); setNotice(m); setReloadKey((k) => k + 1) }} />
+      )}
       {error && <div className="form-error">{error.map((p) => <p key={p}>{p}</p>)}</div>}
       {dialog && (
         <div className="reason-dialog" role="dialog" aria-label="배송완료 처리">
@@ -163,6 +172,7 @@ export default function AdminShippingPage() {
         <button type="button" role="tab" aria-selected={tab === 'SHIPPING'} className={tab === 'SHIPPING' ? 'on' : ''} onClick={() => switchTab('SHIPPING')}>배송 중</button>
         <button type="button" role="tab" aria-selected={tab === 'DELIVERED'} className={tab === 'DELIVERED' ? 'on' : ''} onClick={() => switchTab('DELIVERED')}>배송 완료</button>
         <button type="button" role="tab" aria-selected={tab === 'ISSUE'} className={tab === 'ISSUE' ? 'on' : ''} onClick={() => switchTab('ISSUE')}>점검 필요</button>
+        <button type="button" role="tab" aria-selected={tab === 'ACCIDENT'} className={tab === 'ACCIDENT' ? 'on' : ''} onClick={() => switchTab('ACCIDENT')}>분실·반송</button>
       </div>
 
       <div className="order-list-head">
@@ -187,7 +197,7 @@ export default function AdminShippingPage() {
           </thead>
           <tbody>
             {data && rows.length === 0 && (
-              <tr><td colSpan={8} className="admin-empty">{tab === 'SHIPPING' ? '배송 중인 주문이 없어요.' : tab === 'ISSUE' ? '점검할 배송이 없어요.' : '배송 완료된 주문이 없어요.'}</td></tr>
+              <tr><td colSpan={8} className="admin-empty">{tab === 'SHIPPING' ? '배송 중인 주문이 없어요.' : tab === 'ISSUE' ? '점검할 배송이 없어요.' : tab === 'ACCIDENT' ? '분실·반송된 배송이 없어요.' : '배송 완료된 주문이 없어요.'}</td></tr>
             )}
             {rows.map((r) => (
               <tr key={r.deliveryNo} className={checked.has(r.deliveryNo) ? 'open' : ''}>
@@ -196,7 +206,7 @@ export default function AdminShippingPage() {
                 )}
                 <td>{shortDt(r.orderedAt)}<br /><span className="mono">{r.orderNo}</span></td>
                 <td>{r.ordererName}<br /><small className="admin-muted">→ {r.recipientName}</small></td>
-                <td>{r.pickedUpAt ? shortDt(r.pickedUpAt) : <small className="admin-muted">집하 전{r.trackingRegisteredAt && ` · 송장 ${shortDt(r.trackingRegisteredAt)}`}</small>}<br /><span className="mono">{r.deliveryNo}</span>
+                <td>{r.pickedUpAt ? shortDt(r.pickedUpAt) : <small className="admin-muted">집하 전{r.trackingRegisteredAt && ` · 송장 ${shortDt(r.trackingRegisteredAt)}`}</small>}<br /><span className="mono">{r.deliveryNo}</span>{SHIP_TYPE_LABEL[r.deliveryType] && <span className="type-badge">{SHIP_TYPE_LABEL[r.deliveryType]}</span>}
                   <br />{r.hasPhoto
                     ? <a href={packingPhotoUrl(r.shipmentNo)} target="_blank" rel="noreferrer" className="small-link"
                         title={r.photoDeleteDueDate ? `${r.photoDeleteDueDate.replaceAll('-', '.')} 파기 예정` : ''}>포장 사진</a>
@@ -207,6 +217,9 @@ export default function AdminShippingPage() {
                 <td className="num">{r.quantity}</td>
                 <td>
                   <span className={`ship-status ship-${r.deliveryStatus.toLowerCase()}`}>{STATUS[r.deliveryStatus]}</span>
+                  {tab !== 'DELIVERED' && canAccident && (r.deliveryType === 'NORMAL' || r.deliveryType === 'RESEND') && (
+                    <><br /><button type="button" className="btn-sub small" onClick={() => setAccident(r.deliveryNo)}>{tab === 'ACCIDENT' ? '사고 처리' : '분실·반송'}</button></>
+                  )}
                   {r.deliveredAt && <><br /><small className="admin-muted">{shortDt(r.deliveredAt)} · {r.deliveredPlace ? PLACE_LABEL[r.deliveredPlace] : '수령 장소 모름'}</small></>}
                 </td>
                 {tab === 'ISSUE' && (

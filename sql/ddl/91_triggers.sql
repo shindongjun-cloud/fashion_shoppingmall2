@@ -249,9 +249,16 @@ BEGIN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '[T2] 현재 배송지가 없어요 (O-25)';
     END IF;
     SELECT IFNULL(SUM(discount_amount), 0) INTO v_coupon_use FROM order_coupon_use
-     WHERE order_id = NEW.order_id AND status IN ('COUPON_USE_STATUS.RESERVED', 'COUPON_USE_STATUS.USED');
+     WHERE order_id = NEW.order_id AND status IN ('COUPON_USE_STATUS.RESERVED', 'COUPON_USE_STATUS.USED')
+       AND coupon_kind_type = 'COUPON_KIND_TYPE.ORDER';
     IF v_coupon_use <> NEW.coupon_discount_amount THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '[T2] 쿠폰 사용 금액이 주문 쿠폰 할인과 달라요 (O-163)';
+    END IF;
+    SELECT IFNULL(SUM(discount_amount), 0) INTO v_coupon_use FROM order_coupon_use
+     WHERE order_id = NEW.order_id AND status IN ('COUPON_USE_STATUS.RESERVED', 'COUPON_USE_STATUS.USED')
+       AND coupon_kind_type = 'COUPON_KIND_TYPE.SHIPPING';
+    IF v_coupon_use <> NEW.shipping_discount_amount THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '[T2] 배송비 쿠폰 사용 금액이 배송비 할인과 달라요 (O-163)';
     END IF;
     IF NEW.point_used_amount > 0 THEN
       SELECT COUNT(*), IFNULL(-SUM(change_point), 0) INTO v_ledger_cnt, v_ledger_sum FROM point_ledger
@@ -352,6 +359,10 @@ END$$
 CREATE TRIGGER trg_t3_order_item_au AFTER UPDATE ON order_item FOR EACH ROW
 BEGIN
   DECLARE v_by VARCHAR(50) DEFAULT NEW.updated_by;
+  DECLARE v_eid BIGINT UNSIGNED;
+  DECLARE v_member BIGINT UNSIGNED;
+  DECLARE v_amount BIGINT;
+  DECLARE v_guard INT DEFAULT 0;
   IF NOT (NEW.status <=> OLD.status) THEN
     INSERT INTO order_item_status_history (order_id, order_item_seq, status_history_seq, before_status, after_status, change_reason_type, change_reason, changed_by_type, changed_by_id, created_by, updated_by)
     SELECT NEW.order_id, NEW.order_item_seq, IFNULL(MAX(status_history_seq), 0) + 1, OLD.status, NEW.status,
@@ -367,12 +378,22 @@ BEGIN
        WHERE e.order_id = NEW.order_id AND e.order_item_seq = NEW.order_item_seq AND e.status = 'POINT_EARNING_STATUS.PENDING'
          AND (e.earn_type = 'POINT_EARN_TYPE.PURCHASE'
               OR (e.earn_type = 'POINT_EARN_TYPE.REVIEW' AND EXISTS (SELECT 1 FROM review r WHERE r.review_id = e.review_id AND r.status = 'REVIEW_STATUS.POSTED')));
-      INSERT INTO point_ledger (member_id, tx_type, change_point, order_id, point_earning_id, tx_reason, created_by, updated_by)
-      SELECT e.member_id, 'POINT_TX_TYPE.EARN_CONFIRM', e.earn_amount, e.order_id, e.point_earning_id, '구매 확정 적립', v_by, v_by
-        FROM point_earning e
-       WHERE e.order_id = NEW.order_id AND e.order_item_seq = NEW.order_item_seq
-         AND e.status = 'POINT_EARNING_STATUS.CONFIRMED' AND e.remaining_amount = 0
-         AND NOT EXISTS (SELECT 1 FROM point_ledger l WHERE l.point_earning_id = e.point_earning_id AND l.tx_type = 'POINT_TX_TYPE.EARN_CONFIRM');
+      -- 확정됐는데 아직 적립 확정 원장이 없는 건마다 1줄 (한 줄에 구매·리뷰 최대 2건, 안전하게 10번까지)
+      confirm_loop: LOOP
+        SET v_eid = NULL;
+        SELECT e.point_earning_id, e.member_id, e.earn_amount INTO v_eid, v_member, v_amount
+          FROM point_earning e
+         WHERE e.order_id = NEW.order_id AND e.order_item_seq = NEW.order_item_seq
+           AND e.status = 'POINT_EARNING_STATUS.CONFIRMED' AND e.remaining_amount = 0
+           AND NOT EXISTS (SELECT 1 FROM point_ledger l WHERE l.point_earning_id = e.point_earning_id AND l.tx_type = 'POINT_TX_TYPE.EARN_CONFIRM')
+         ORDER BY e.point_earning_id LIMIT 1;
+        IF v_eid IS NULL OR v_guard >= 10 THEN
+          LEAVE confirm_loop;
+        END IF;
+        INSERT INTO point_ledger (member_id, tx_type, change_point, order_id, point_earning_id, tx_reason, created_by, updated_by)
+        VALUES (v_member, 'POINT_TX_TYPE.EARN_CONFIRM', v_amount, NEW.order_id, v_eid, '구매 확정 적립', v_by, v_by);
+        SET v_guard = v_guard + 1;
+      END LOOP;
     ELSEIF NEW.status IN ('ORDER_ITEM_STATUS.CANCELED', 'ORDER_ITEM_STATUS.RETURNED') THEN
       -- 취소·반품 완료 → 적립 예정 취소 (확정 뒤 회수는 환불 쓰기 함수, O-167)
       UPDATE point_earning SET status = 'POINT_EARNING_STATUS.CANCELED', updated_by = v_by
@@ -461,19 +482,23 @@ DROP PROCEDURE IF EXISTS sp_t8_apply$$
 CREATE PROCEDURE sp_t8_apply(IN p_payment_id BIGINT UNSIGNED, IN p_pending_delta BIGINT, IN p_done_delta BIGINT, IN p_by VARCHAR(50), IN p_reason VARCHAR(30))
   COMMENT 'T8 내부용: 결제 금액 칸 갱신(트리거만 호출)'
 BEGIN
-  UPDATE payment
-     SET cancel_pending_amount = cancel_pending_amount + p_pending_delta,
-         canceled_total_amount = canceled_total_amount + p_done_delta,
-         cancelable_amount = request_amount - (canceled_total_amount) - (cancel_pending_amount),
-         updated_by = p_by
-   WHERE payment_id = p_payment_id;
   IF p_done_delta > 0 THEN
     SET @payment_reason_type = p_reason;
     UPDATE payment
-       SET status = IF(canceled_total_amount >= request_amount, 'PAYMENT_STATUS.CANCELED', 'PAYMENT_STATUS.PARTIAL_CANCELED'),
+       SET cancel_pending_amount = cancel_pending_amount + p_pending_delta,
+           canceled_total_amount = canceled_total_amount + p_done_delta,
+           cancelable_amount = request_amount - canceled_total_amount - cancel_pending_amount,
+           status = IF(canceled_total_amount >= request_amount, 'PAYMENT_STATUS.CANCELED', 'PAYMENT_STATUS.PARTIAL_CANCELED'),
            updated_by = p_by
      WHERE payment_id = p_payment_id;
     SET @payment_reason_type = NULL;
+  ELSE
+    UPDATE payment
+       SET cancel_pending_amount = cancel_pending_amount + p_pending_delta,
+           canceled_total_amount = canceled_total_amount + p_done_delta,
+           cancelable_amount = request_amount - canceled_total_amount - cancel_pending_amount,
+           updated_by = p_by
+     WHERE payment_id = p_payment_id;
   END IF;
 END$$
 
@@ -846,6 +871,15 @@ BEGIN
     END IF;
     IF NEW.status = 'SHIPMENT_STATUS.PICKING' AND OLD.status = 'SHIPMENT_STATUS.PACKED' THEN
       SET NEW.packed_at = NULL, NEW.packing_photo_url = NULL;
+    END IF;
+    -- IV-86: 포장 완료 전 모든 출고 상품의 피킹 일시·위치 필수 (V21 추가)
+    IF NEW.status = 'SHIPMENT_STATUS.PACKED' THEN
+      SELECT COUNT(*) INTO v_bad FROM shipment_item si
+       WHERE si.shipment_id = NEW.shipment_id AND si.status = 'SHIPMENT_ITEM_STATUS.WAITING'
+         AND (si.picked_at IS NULL OR si.pick_confirm_type IS NULL);
+      IF v_bad > 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '[T17] 피킹하지 않은 상품이 있어서 포장 완료할 수 없어요 (IV-86)';
+      END IF;
     END IF;
     IF NEW.status = 'SHIPMENT_STATUS.SHIPPED' THEN
       SELECT COUNT(*) INTO v_bad FROM shipment_item si

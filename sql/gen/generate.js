@@ -142,12 +142,13 @@ for (const [g, def] of Object.entries(groups)) {
   gl.push(`('${g}','${esc(def.name)}','${def.domain}','${def.manage || 'SYSTEM'}','COMMON_CODE',NULL,'${def.setting || 'NONE'}',${def.desc ? `'${esc(def.desc)}'` : 'NULL'},${gi},@by,@by)`);
   let ci = 0;
   for (const v of def.values) {
-    ci += 10;
     const [val, adminName, extra] = v;
+    // order를 준 값은 그 순서로(뒤 값의 순서는 그대로), 아니면 10씩
+    const order = extra && extra.order != null ? extra.order : (ci += 10);
     const setting = extra && extra.setting != null ? `'${esc(String(extra.setting))}'` : 'NULL';
     const desc = extra && extra.desc ? `'${esc(extra.desc)}'` : 'NULL';
     const cust = extra && extra.customer ? `'${esc(extra.customer)}'` : 'NULL';
-    cl.push(`('${g}.${val}','${g}','${val}','${esc(adminName)}',${cust},${desc},${ci},${setting},@by,@by)`);
+    cl.push(`('${g}.${val}','${g}','${val}','${esc(adminName)}',${cust},${desc},${order},${setting},@by,@by)`);
   }
 }
 fs.writeFileSync(path.join(ROOT, 'data', '01_common_code.sql'),

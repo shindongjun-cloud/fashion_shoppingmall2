@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
-import { confirmPayment, failPayment, paymentStatus, type PaymentOutcome } from '../api/order'
+import { readGuestCart, writeGuestCart } from '../api/cart'
+import { confirmPayment, failPayment, GUEST_PAID_KEY, paymentStatus, type PaymentOutcome } from '../api/order'
+import { useAuth } from '../auth/AuthContext'
 import { useCart } from '../cart/CartContext'
 
 // 토스 결제창이 끝나면 이 화면으로 돌아와요.
@@ -12,6 +14,7 @@ export default function PaymentResultPage({ kind }: { kind: 'success' | 'fail' }
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const { refresh } = useCart()
+  const { me } = useAuth()
   const [outcome, setOutcome] = useState<PaymentOutcome | null>(null)
   const [error, setError] = useState<string | null>(null)
   const sentRef = useRef(false)
@@ -39,6 +42,12 @@ export default function PaymentResultPage({ kind }: { kind: 'success' | 'fail' }
   // 결제 완료 → 장바구니 다시 읽기(결제한 상품이 빠졌어요) → 주문 상세
   useEffect(() => {
     if (outcome?.result === 'PAID' && outcome.orderNo) {
+      // 비회원: 결제한 상품을 브라우저 장바구니에서 빼요 (회원은 서버가 뺐어요)
+      const paidSkus: string[] = JSON.parse(sessionStorage.getItem(GUEST_PAID_KEY) ?? '[]')
+      if (paidSkus.length) {
+        writeGuestCart(readGuestCart().filter((i) => !paidSkus.includes(i.skuCode)))
+        sessionStorage.removeItem(GUEST_PAID_KEY)
+      }
       void refresh()
       navigate(`/orders/${outcome.orderNo}?paid=1`, { replace: true })
     }
@@ -49,17 +58,17 @@ export default function PaymentResultPage({ kind }: { kind: 'success' | 'fail' }
   if (outcome.result === 'PROCESSING') {
     return <Box title="결제를 확인하고 있어요" text={outcome.message ?? ''} hint="이 화면을 닫아도 돼요. 결제가 확인되면 주문 내역에 나와요." orderNo={outcome.orderNo} />
   }
-  return <Box title="결제가 끝나지 않았어요" text={outcome.message ?? '다시 시도해 주세요'} orderNo={outcome.orderNo} retry />
+  return <Box title="결제가 끝나지 않았어요" text={outcome.message ?? '다시 시도해 주세요'} orderNo={outcome.orderNo} retry={me ? '/checkout' : '/guest/checkout'} />
 }
 
-function Box({ title, text, hint, orderNo, retry }: { title: string; text: string; hint?: string; orderNo?: string | null; retry?: boolean }) {
+function Box({ title, text, hint, orderNo, retry }: { title: string; text: string; hint?: string; orderNo?: string | null; retry?: string }) {
   return (
     <section className="result-box">
       <h1>{title}</h1>
       <p>{text}</p>
       {hint && <p className="hint">{hint}</p>}
       <div className="row-buttons">
-        {retry && <Link to="/checkout" className="btn-main">다시 결제하기</Link>}
+        {retry && <Link to={retry} className="btn-main">다시 결제하기</Link>}
         {orderNo && <Link to={`/orders/${orderNo}`} className="btn-sub">주문 보기</Link>}
         <Link to="/cart" className="btn-sub">장바구니</Link>
       </div>

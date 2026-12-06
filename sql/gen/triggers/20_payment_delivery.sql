@@ -78,19 +78,23 @@ DROP PROCEDURE IF EXISTS sp_t8_apply$$
 CREATE PROCEDURE sp_t8_apply(IN p_payment_id BIGINT UNSIGNED, IN p_pending_delta BIGINT, IN p_done_delta BIGINT, IN p_by VARCHAR(50), IN p_reason VARCHAR(30))
   COMMENT 'T8 내부용: 결제 금액 칸 갱신(트리거만 호출)'
 BEGIN
-  UPDATE payment
-     SET cancel_pending_amount = cancel_pending_amount + p_pending_delta,
-         canceled_total_amount = canceled_total_amount + p_done_delta,
-         cancelable_amount = request_amount - (canceled_total_amount) - (cancel_pending_amount),
-         updated_by = p_by
-   WHERE payment_id = p_payment_id;
   IF p_done_delta > 0 THEN
     SET @payment_reason_type = p_reason;
     UPDATE payment
-       SET status = IF(canceled_total_amount >= request_amount, 'PAYMENT_STATUS.CANCELED', 'PAYMENT_STATUS.PARTIAL_CANCELED'),
+       SET cancel_pending_amount = cancel_pending_amount + p_pending_delta,
+           canceled_total_amount = canceled_total_amount + p_done_delta,
+           cancelable_amount = request_amount - canceled_total_amount - cancel_pending_amount,
+           status = IF(canceled_total_amount >= request_amount, 'PAYMENT_STATUS.CANCELED', 'PAYMENT_STATUS.PARTIAL_CANCELED'),
            updated_by = p_by
      WHERE payment_id = p_payment_id;
     SET @payment_reason_type = NULL;
+  ELSE
+    UPDATE payment
+       SET cancel_pending_amount = cancel_pending_amount + p_pending_delta,
+           canceled_total_amount = canceled_total_amount + p_done_delta,
+           cancelable_amount = request_amount - canceled_total_amount - cancel_pending_amount,
+           updated_by = p_by
+     WHERE payment_id = p_payment_id;
   END IF;
 END$$
 

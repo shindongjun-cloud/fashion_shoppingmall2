@@ -27,7 +27,7 @@ const specs = {
     cols: {
       admin_type: C(AT, { nn: true }), status: C(AS, { def: 'REGISTERED' }),
       system_job_code: 'VARCHAR(50)', login_email: 'VARCHAR(200)', admin_name: 'VARCHAR(100) NOT NULL', department_name: 'VARCHAR(100) NULL',
-      fail_count: 'INT NOT NULL DEFAULT 0', suspend_reason: 'VARCHAR(300) NULL',
+      fail_count: 'INT NOT NULL DEFAULT 0', suspend_reason: 'VARCHAR(300) NULL', otp_last_used_step: 'BIGINT NULL',
     },
     uk: [{ cols: ['system_job_code'] }, { cols: ['login_email'], note: 'AD-06' }],
     ukNull: ['system_job_code', 'login_email'],
@@ -107,8 +107,10 @@ const specs = {
       related_target_text: 'VARCHAR(200) NULL', provider_message_id: 'VARCHAR(100) NULL', fail_reason: 'VARCHAR(500) NULL',
     },
     nn: ['customer_id'],
-    uk: [{ cols: [`(CASE WHEN notification_type = '${NT}.POINT_EXPIRE_SOON' THEN customer_id END)`, `(CASE WHEN notification_type = '${NT}.POINT_EXPIRE_SOON' THEN notice_base_date END)`], note: 'AD-76 소멸 예정 알림은 한 번만' }],
-    ukOk: ['notice_base_date'],
+    uk: [{ cols: [`(CASE WHEN notification_type = '${NT}.POINT_EXPIRE_SOON' THEN customer_id END)`, `(CASE WHEN notification_type = '${NT}.POINT_EXPIRE_SOON' THEN notice_base_date END)`], note: 'AD-76 소멸 예정 알림은 한 번만' },
+      // V26: 구매 확정 예정 알림은 주문·기준일마다 한 번만
+      { cols: [`(CASE WHEN notification_type = '${NT}.CONFIRM_SOON' THEN order_id END)`, `(CASE WHEN notification_type = '${NT}.CONFIRM_SOON' THEN notice_base_date END)`], note: 'O-140 확정 예정 알림은 한 번만' }],
+    ukOk: ['notice_base_date', 'order_id'],
     idx: ['customer_id, created_at', 'order_id', 'claim_id'],
     checks: [
       ['state', "(status <> 'NOTIFICATION_STATUS.SENT' OR sent_at IS NOT NULL) AND (status <> 'NOTIFICATION_STATUS.FAILED' OR fail_reason IS NOT NULL)", 'AD-62'],

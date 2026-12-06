@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import './index.css'
 import Layout from './Layout'
+import FindAccountPage from './pages/FindAccountPage'
+import AgentConnectPage from './pages/AgentConnectPage'
+import AdminAgentsPage from './admin/AdminAgentsPage'
 import ProductListPage from './pages/ProductListPage'
 import ProductDetailPage from './pages/ProductDetailPage'
 import CodeViewerPage from './pages/CodeViewerPage'
@@ -12,6 +15,8 @@ import LoginPage from './pages/LoginPage'
 import MyPage from './pages/MyPage'
 import CartPage from './pages/CartPage'
 import CheckoutPage from './pages/CheckoutPage'
+import GuestCheckoutPage from './pages/GuestCheckoutPage'
+import GuestLookupPage from './pages/GuestLookupPage'
 import PaymentResultPage from './pages/PaymentResultPage'
 import OrdersPage from './pages/OrdersPage'
 import OrderDetailPage from './pages/OrderDetailPage'
@@ -20,12 +25,25 @@ import AdminLoginPage from './admin/AdminLoginPage'
 import AdminSetupPage from './admin/AdminSetupPage'
 import AdminCustomersPage from './admin/AdminCustomersPage'
 import AdminPrivacyLogsPage from './admin/AdminPrivacyLogsPage'
+import AdminStaffPage from './admin/AdminStaffPage'
 import AdminOrderDashboardPage from './admin/AdminOrderDashboardPage'
 import AdminPreparePage from './admin/AdminPreparePage'
 import AdminWaitingPage from './admin/AdminWaitingPage'
 import AdminShippingPage from './admin/AdminShippingPage'
 import AdminPaymentIssuesPage from './admin/AdminPaymentIssuesPage'
 import AdminClaimsPage from './admin/AdminClaimsPage'
+import AdminReturnsPage from './admin/AdminReturnsPage'
+import AdminAllOrdersPage from './admin/AdminAllOrdersPage'
+import AdminProductsPage from './admin/AdminProductsPage'
+import AdminProductEditPage from './admin/AdminProductEditPage'
+import AdminCategoriesPage from './admin/AdminCategoriesPage'
+import AdminInventoryPage from './admin/AdminInventoryPage'
+import AdminCouponsPage from './admin/AdminCouponsPage'
+import AdminPointsPage from './admin/AdminPointsPage'
+import AdminReviewsPage from './admin/AdminReviewsPage'
+import AdminStatsPage from './admin/AdminStatsPage'
+import AdminWithdrawalsPage from './admin/AdminWithdrawalsPage'
+import MyReviewsPage from './pages/MyReviewsPage'
 
 // 주소 → 화면
 const router = createBrowserRouter([
@@ -38,12 +56,18 @@ const router = createBrowserRouter([
       { path: '/signup', element: <SignupPage /> },
       { path: '/login', element: <LoginPage /> },
       { path: '/my', element: <MyPage /> },
+      { path: '/my/reviews', element: <MyReviewsPage /> },
       { path: '/cart', element: <CartPage /> },
       { path: '/checkout', element: <CheckoutPage /> },
+      { path: '/guest/checkout', element: <GuestCheckoutPage /> },   // 비회원 주문서
+      { path: '/guest/lookup', element: <GuestLookupPage /> },       // 비회원 주문 조회
       { path: '/payment/success', element: <PaymentResultPage kind="success" /> },   // 토스 성공 주소
       { path: '/payment/fail', element: <PaymentResultPage kind="fail" /> },         // 토스 실패 주소
       { path: '/orders', element: <OrdersPage /> },
       { path: '/orders/:orderNo', element: <OrderDetailPage /> },
+      { path: '/find-id', element: <FindAccountPage key="id" mode="id" /> },
+      { path: '/password-reset', element: <FindAccountPage key="pw" mode="password" /> },
+      { path: '/agent/connect', element: <AgentConnectPage /> },   // AI 에이전트 연결 동의
       { path: '/dev/codes', element: <CodeViewerPage /> },   // 개발용: 공통 코드 확인
       { path: '*', element: <NotFoundPage /> },
     ],
@@ -57,13 +81,27 @@ const router = createBrowserRouter([
       { path: 'login', element: <AdminLoginPage /> },
       { path: 'setup', element: <AdminSetupPage /> },
       { path: 'orders', element: <AdminOrderDashboardPage /> },
+      { path: 'orders/all', element: <AdminAllOrdersPage /> },
       { path: 'orders/prepare', element: <AdminPreparePage /> },
       { path: 'orders/waiting', element: <AdminWaitingPage /> },
       { path: 'orders/shipping', element: <AdminShippingPage /> },
       { path: 'payments', element: <AdminPaymentIssuesPage /> },
       { path: 'claims', element: <AdminClaimsPage /> },
+      { path: 'returns', element: <AdminReturnsPage key="RETURN" action="RETURN" /> },
+      { path: 'exchanges', element: <AdminReturnsPage key="EXCHANGE" action="EXCHANGE" /> },
+      { path: 'products', element: <AdminProductsPage /> },
+      { path: 'products/:code', element: <AdminProductEditPage /> },
+      { path: 'categories', element: <AdminCategoriesPage /> },
+      { path: 'inventory', element: <AdminInventoryPage /> },
+      { path: 'coupons', element: <AdminCouponsPage /> },
+      { path: 'points', element: <AdminPointsPage /> },
+      { path: 'reviews', element: <AdminReviewsPage /> },
+      { path: 'stats', element: <AdminStatsPage /> },
+      { path: 'withdrawals', element: <AdminWithdrawalsPage /> },
       { path: 'customers', element: <AdminCustomersPage /> },
       { path: 'privacy-logs', element: <AdminPrivacyLogsPage /> },
+      { path: 'staff', element: <AdminStaffPage /> },
+      { path: 'agents', element: <AdminAgentsPage /> },
     ],
   },
 ])

@@ -2,6 +2,7 @@ package com.fashionshop.customer;
 
 import java.security.SecureRandom;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.Period;
 import java.util.List;
 import java.util.Locale;
@@ -75,9 +76,14 @@ public class CustomerAccountService {
     private final JdbcClient jdbc;
     private final CryptoService crypto;
     private final PasswordEncoder passwordEncoder;
+    private final com.fashionshop.benefit.BenefitService benefits;
+    private final com.fashionshop.review.ReviewService reviews;
     private final SecureRandom random = new SecureRandom();
 
-    public CustomerAccountService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder) {
+    public CustomerAccountService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder, com.fashionshop.benefit.BenefitService benefits,
+                                  com.fashionshop.review.ReviewService reviews) {
+        this.benefits = benefits;
+        this.reviews = reviews;
         this.jdbc = jdbc;
         this.crypto = crypto;
         this.passwordEncoder = passwordEncoder;
@@ -220,6 +226,9 @@ public class CustomerAccountService {
                 UPDATE email_verification SET status = 'EMAIL_VERIFICATION_STATUS.DONE', member_id = ?, updated_by = ?
                  WHERE email_verification_id = ?""").params(memberId, by, verificationId).update();
 
+        // 8) 가입 쿠폰 (발급 중인 정책이 있으면, 최근 탈퇴 후 재가입이면 없음 BN-41)
+        benefits.issueSignupCoupon(memberId, emailRejoin || loginKeyRejoin);
+
         return new SignupResult(memberId, emailRejoin);
     }
 
@@ -338,8 +347,9 @@ public class CustomerAccountService {
     // ------------------------------------------------------------------ 탈퇴
 
     /**
-     * 탈퇴 신청: 정상 회원만 (정지 중에는 불가, C-88). 바로 유예 7일로 들어가요.
-     * TODO(주문 기능): 진행 중인 주문·환불이 있으면 "보류"로 시작 (C-51)
+     * 탈퇴 신청: 정상 회원만 (정지 중에는 불가, C-88).
+     * 진행 중인 주문·클레임·환불이 없으면 바로 유예 7일, 있으면 "보류"로 시작해요(C-51, 2026-12-06 사용자 결정).
+     * 보류는 정기 작업({@link #promoteHeldWithdrawals})이 다 끝난 것을 보고 유예(그때부터 7일)로 넘겨요
      *
      * @param reasonType PRODUCT, DELIVERY, LOW_USE, PRIVACY, ETC (ETC면 상세 필수)
      * @return 회원 탈퇴ID
@@ -356,11 +366,81 @@ public class CustomerAccountService {
         String by = "CUSTOMER:" + memberId;
         insertStatusHistory(memberId, "MEMBER_STATUS.ACTIVE", "MEMBER_STATUS.WITHDRAW_REQUESTED", "MEMBER_STATUS_REASON_TYPE.SELF_REQUEST", null,
                 "ACTOR_TYPE.CUSTOMER", memberId);
-        jdbc.sql("""
-                INSERT INTO member_withdrawal (member_id, withdraw_reason_type, withdraw_reason, status, grace_end_at, created_by, updated_by)
-                VALUES (?, ?, ?, 'WITHDRAWAL_STATUS.GRACE', NOW(3) + INTERVAL ? DAY, ?, ?)""")
-                .params(memberId, "WITHDRAW_REASON_TYPE." + reasonType, reason, GRACE_DAYS, by, by).update();
+        String hold = holdReason(memberId);
+        if (hold == null) {
+            jdbc.sql("""
+                    INSERT INTO member_withdrawal (member_id, withdraw_reason_type, withdraw_reason, status, grace_end_at, created_by, updated_by)
+                    VALUES (?, ?, ?, 'WITHDRAWAL_STATUS.GRACE', NOW(3) + INTERVAL ? DAY, ?, ?)""")
+                    .params(memberId, "WITHDRAW_REASON_TYPE." + reasonType, reason, GRACE_DAYS, by, by).update();
+        } else {
+            jdbc.sql("""
+                    INSERT INTO member_withdrawal (member_id, withdraw_reason_type, withdraw_reason, status, hold_reason, created_by, updated_by)
+                    VALUES (?, ?, ?, 'WITHDRAWAL_STATUS.HOLD', ?, ?, ?)""")
+                    .params(memberId, "WITHDRAW_REASON_TYPE." + reasonType, reason, hold, by, by).update();
+        }
         return lastId();
+    }
+
+    /**
+     * C-51 보류 사유: 진행 중인 주문(결제 중·배송 전·배송 중·구매 확정 전), 진행 중인 교환·반품·취소, 끝나지 않은 환불.
+     * 없으면 null. 구매 확정 전 상품을 넣은 건 아직 반품할 수 있고 적립 예정이 남아 있어서예요(자동 확정까지 기다려요)
+     */
+    public String holdReason(long memberId) {
+        List<String> why = new java.util.ArrayList<>();
+        long paying = jdbc.sql("SELECT COUNT(*) FROM orders WHERE customer_id = ? AND status = 'ORDER_STATUS.PENDING'").param(memberId).query(Long.class).single();
+        if (paying > 0) why.add("결제 진행 중인 주문 " + paying + "건");
+        long open = jdbc.sql("""
+                SELECT COUNT(DISTINCT o.order_id) FROM orders o JOIN order_item oi ON oi.order_id = o.order_id
+                 WHERE o.customer_id = ? AND o.status = 'ORDER_STATUS.PAID'
+                   AND oi.status IN ('ORDER_ITEM_STATUS.PAID', 'ORDER_ITEM_STATUS.PREPARING', 'ORDER_ITEM_STATUS.SHIPPED', 'ORDER_ITEM_STATUS.DELIVERED')""")
+                .param(memberId).query(Long.class).single();
+        if (open > 0) why.add("배송 중이거나 구매 확정 전인 주문 " + open + "건");
+        long claims = jdbc.sql("""
+                SELECT COUNT(*) FROM claim c JOIN orders o ON o.order_id = c.order_id
+                 WHERE o.customer_id = ? AND c.status NOT IN ('CLAIM_STATUS.COMPLETED', 'CLAIM_STATUS.WITHDRAWN')""")
+                .param(memberId).query(Long.class).single();
+        if (claims > 0) why.add("진행 중인 교환·반품·취소 " + claims + "건");
+        long refunds = jdbc.sql("""
+                SELECT COUNT(*) FROM refund r JOIN orders o ON o.order_id = r.order_id
+                 WHERE o.customer_id = ? AND r.status NOT IN ('REFUND_STATUS.COMPLETED', 'REFUND_STATUS.CANCELED')""")
+                .param(memberId).query(Long.class).single();
+        if (refunds > 0) why.add("끝나지 않은 환불 " + refunds + "건");
+        return why.isEmpty() ? null : String.join(", ", why);
+    }
+
+    /**
+     * 보류 중인 탈퇴: 진행 중인 일이 다 끝났으면 유예(지금부터 7일)로, 아니면 보류 사유를 지금 상태로 고쳐요 (1시간마다).
+     * @return 유예로 넘긴 수
+     */
+    @Transactional
+    public int promoteHeldWithdrawals() {
+        int moved = 0;
+        for (var w : jdbc.sql("SELECT withdrawal_id, member_id, hold_reason FROM member_withdrawal WHERE status = 'WITHDRAWAL_STATUS.HOLD' FOR UPDATE")
+                .query().listOfRows()) {
+            String hold = holdReason(((Number) w.get("member_id")).longValue());
+            if (hold == null) {
+                jdbc.sql("""
+                        UPDATE member_withdrawal SET status = 'WITHDRAWAL_STATUS.GRACE', grace_end_at = NOW(3) + INTERVAL ? DAY, updated_by = 'SYSTEM'
+                         WHERE withdrawal_id = ?""").params(GRACE_DAYS, w.get("withdrawal_id")).update();
+                moved++;
+            } else if (!hold.equals(w.get("hold_reason"))) {
+                jdbc.sql("UPDATE member_withdrawal SET hold_reason = ?, updated_by = 'SYSTEM' WHERE withdrawal_id = ?").params(hold, w.get("withdrawal_id")).update();
+            }
+        }
+        return moved;
+    }
+
+    /** 내 탈퇴 신청 (진행 중인 것만): 보류면 사유, 유예면 끝나는 때 */
+    public record MyWithdrawal(String status, String holdReason, LocalDateTime graceEndAt, LocalDateTime requestedAt) {
+    }
+
+    @Transactional(readOnly = true)
+    public MyWithdrawal myWithdrawal(long memberId) {
+        return jdbc.sql("""
+                SELECT status, hold_reason, grace_end_at, created_at FROM member_withdrawal
+                 WHERE member_id = ? AND status IN ('WITHDRAWAL_STATUS.HOLD', 'WITHDRAWAL_STATUS.GRACE')""")
+                .param(memberId).query((rs, i) -> new MyWithdrawal(rs.getString(1).substring("WITHDRAWAL_STATUS.".length()), rs.getString(2),
+                        rs.getObject(3, LocalDateTime.class), rs.getObject(4, LocalDateTime.class))).optional().orElse(null);
     }
 
     /** 탈퇴 철회 (유예·보류 중에만) */
@@ -386,8 +466,8 @@ public class CustomerAccountService {
     }
 
     /**
-     * 탈퇴 완료 (한 트랜잭션, C-50 순서). 아직 없는 기능의 단계(주문 취소, 알림, 리뷰, 장바구니, 포인트·쿠폰)는
-     * 그 기능을 만들 때 여기에 더해요.
+     * 탈퇴 완료 (한 트랜잭션, C-50 순서). 리뷰·적립금·쿠폰·장바구니까지 정리해요.
+     * 진행 중인 주문이 있으면 신청 때 보류로 시작해서 여기까지 오지 않아요(C-51)
      */
     @Transactional
     public void completeWithdrawal(long withdrawalId) {
@@ -415,6 +495,10 @@ public class CustomerAccountService {
         // ④ 세션 강제 종료
         jdbc.sql("UPDATE session SET status = 'SESSION_STATUS.REVOKED', updated_by = ? WHERE customer_id = ? AND status = 'SESSION_STATUS.ACTIVE'")
                 .params(by, memberId).update();
+        // ④-1 리뷰 삭제(RV-16, 개인정보 파기 전에) → 적립금 탈퇴 소멸·쿠폰 소멸 → 장바구니 비우기
+        reviews.onWithdraw(memberId, by);
+        benefits.voidOnWithdraw(memberId, by);
+        jdbc.sql("DELETE FROM cart_item WHERE member_id = ?").param(memberId).update();
         // ⑤ 개인정보 파기 (모든 암호문·검색값·표시값을 비워요, C-15)
         jdbc.sql("""
                 UPDATE customer_privacy SET name_encrypted = NULL, name_masked = NULL, birth_date_encrypted = NULL, birth_month_day = NULL,
@@ -529,7 +613,7 @@ public class CustomerAccountService {
                 : crypto.hash("login:" + type.name().toLowerCase(Locale.ROOT) + ":" + providerAccountId);
     }
 
-    static String formatPhone(String digits) {
+    public static String formatPhone(String digits) {
         return digits.length() == 11
                 ? digits.substring(0, 3) + "-" + digits.substring(3, 7) + "-" + digits.substring(7)
                 : digits.substring(0, 3) + "-" + digits.substring(3, 6) + "-" + digits.substring(6);

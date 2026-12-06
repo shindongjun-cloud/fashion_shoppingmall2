@@ -11,7 +11,9 @@ const groups = {
   SURCHARGE_ZONE_TYPE: G('지역 추가 배송비 구분', 'ORDER', 'NONE:없음, JEJU:제주, REMOTE:도서산간'),
   ADDRESS_CHANGE_REQUEST_TYPE: G('배송지 변경 요청 경로 구분', 'ORDER', 'ORDER_INPUT:주문 입력, CUSTOMER:고객 직접, CS_REQUEST:고객센터 요청, COURIER_REQUEST:택배사 정정 요청, ADMIN:관리자 판단'),
   ORDER_STATUS_REASON_TYPE: G('주문 상태 변경 사유 구분', 'ORDER', 'CREATED:주문 생성, PAYMENT_APPROVED:결제 승인, CUSTOMER_ABANDONED:고객 포기, REPLACED:새 주문으로 대체, PAYMENT_FAILED:결제 실패, PAYMENT_EXPIRED:결제 만료, ADMIN_CANCELED:관리자 취소, REVIVED:만료 후 결제 확인(되살림)'),
-  ORDER_ITEM_STATUS_REASON_TYPE: G('주문 상품 상태 변경 사유 구분', 'ORDER', 'CREATED:주문 생성, PAID:결제 완료, PREPARE:출고 준비, SHIPPED:출고, DELIVERED:배송 완료, CUSTOMER_CONFIRM:고객 확정, AUTO_CONFIRM:자동 확정, UNPAID_CANCEL:결제 전 취소, SOLD_OUT_CANCEL:품절 취소, SELLER_ERROR_CANCEL:판매자 오류 취소, CLAIM_CANCEL:클레임 취소, RETURN_DONE:반품 완료, EXCHANGE_DONE:교환 완료, LOST_REFUND:분실 환불, BOUNCE_REFUND:반송 환불'),
+  // V20: 출고 취소(상품 준비 중 → 결제 완료)를 출고 준비 다음(순서 35)에 끼워 넣어요
+  ORDER_ITEM_STATUS_REASON_TYPE: (g => (g.values.splice(3, 0, ['SHIPMENT_CANCEL', '출고 취소', { desc: '출고 지시를 취소해 상품 준비 중 → 결제 완료로 되돌림. 사유 상세 필수', order: 35 }]), g))(
+    G('주문 상품 상태 변경 사유 구분', 'ORDER', 'CREATED:주문 생성, PAID:결제 완료, PREPARE:출고 준비, SHIPPED:출고, DELIVERED:배송 완료, CUSTOMER_CONFIRM:고객 확정, AUTO_CONFIRM:자동 확정, UNPAID_CANCEL:결제 전 취소, SOLD_OUT_CANCEL:품절 취소, SELLER_ERROR_CANCEL:판매자 오류 취소, CLAIM_CANCEL:클레임 취소, RETURN_DONE:반품 완료, EXCHANGE_DONE:교환 완료, LOST_REFUND:분실 환불, BOUNCE_REFUND:반송 환불')),
   MEMO_TYPE: G('메모 구분', 'ORDER', 'INQUIRY:고객 문의, DELIVERY_ISSUE:배송 문제, CLAIM_REFUND:클레임·환불, COMPLAINT:불만·분쟁, FRAUD_SUSPECT:부정 주문 의심, SHIP_HOLD:출고 보류, SOLD_OUT_AFTER_SALE:판매 후 품절, ETC:기타'),
   INQUIRY_CHANNEL_TYPE: G('문의 채널 구분', 'ORDER', 'PHONE:전화, QNA:1:1 문의, EMAIL:이메일, CHAT:채팅, NONE:해당 없음'),
   MEMO_STATUS: G('메모 처리 상태', 'ORDER', 'NEEDED:처리 필요, DONE:처리 완료, NA:해당 없음'),
