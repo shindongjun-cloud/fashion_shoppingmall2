@@ -35,6 +35,7 @@ public class PhotoCredits {
                     // 상품 하나 = 컬러마다 사진 1장 (products[].colors[])
                     for (JsonNode product : leaf.path("products")) {
                         for (JsonNode p : product.path("colors")) {
+                            if (p.path("photographer").asString(null) == null) continue;   // 직접 모은 사진은 작가 표시 없음
                             byUrl.put(p.path("url").asString(), new Credit(p.path("photographer").asString(),
                                     p.path("photographerUrl").asString(null), p.path("pageUrl").asString(null), "Unsplash"));
                         }

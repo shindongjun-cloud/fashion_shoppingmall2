@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import ProductReviews from './ProductReviews'
 import { ApiError } from '../api/auth'
 import { useCart } from '../cart/CartContext'
@@ -13,6 +13,7 @@ export default function ProductDetailPage() {
   const [params] = useSearchParams()
   const wantColor = params.get('color')
   const { add } = useCart()
+  const navigate = useNavigate()
   const [qty, setQty] = useState(1)
   const [cartMsg, setCartMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [adding, setAdding] = useState(false)
@@ -33,13 +34,13 @@ export default function ProductDetailPage() {
         setCartMsg(null)
         setImageIndex(0)
         setState({ code, status: 'ok' })
-        document.title = `${p.productName} | 패션몰`
+        document.title = `${p.productName} | SLOW ARCHIVE`
       })
       .catch((e: Error) => {
         if (ctrl.signal.aborted) return
         setState({ code, status: e instanceof NotFoundError ? 'notFound' : 'error', message: e.message })
       })
-    return () => { ctrl.abort(); document.title = '패션몰' }
+    return () => { ctrl.abort(); document.title = 'SLOW ARCHIVE' }
   }, [code, wantColor])
 
   if (state?.code === code && state.status === 'notFound') return <NotFoundPage message="판매 중인 상품이 아니거나 없는 상품이에요" />
@@ -50,11 +51,12 @@ export default function ProductDetailPage() {
   const image = color?.images[imageIndex] ?? color?.images[0]
   const size = color?.sizes.find((s) => s.sizeCode === sizeCode)
 
-  const addToCart = async () => {
-    if (!size) return
+  const addToCart = async (then?: 'cart') => {
+    if (!size) { setCartMsg({ ok: false, text: '사이즈를 골라 주세요' }); return }
     setAdding(true)
     try {
       await add(size.skuCode, qty)
+      if (then === 'cart') { navigate('/cart'); return }
       setCartMsg({ ok: true, text: `${color?.name} / ${size.sizeName} ${qty}개를 담았어요.` })
     } catch (e) {
       setCartMsg({ ok: false, text: e instanceof ApiError ? e.message : '담지 못했어요. 잠시 뒤에 다시 해 주세요' })
@@ -62,20 +64,35 @@ export default function ProductDetailPage() {
       setAdding(false)
     }
   }
+  const images = color?.images ?? []
 
   return (
-    <article className="detail">
-      <nav className="breadcrumb">
-        <Link to="/">홈</Link>
-        {product.parentCategoryCode && <> › <Link to={`/category/${product.parentCategoryCode}`}>{product.parentCategoryName}</Link></>}
-        {' › '}<Link to={`/category/${product.categoryCode}`}>{product.categoryName}</Link>
+    <article className="pd">
+      <nav className="pd-crumb">
+        <Link to="/">HOME</Link>
+        {product.parentCategoryCode && <><span>›</span><Link to={`/category/${product.parentCategoryCode}`}>{product.parentCategoryName}</Link></>}
+        <span>›</span><Link to={`/category/${product.categoryCode}`}>{product.categoryName}</Link>
       </nav>
 
-      <div className="detail-top">
-        <div className="gallery">
-          <div className="main-image">
+      <div className="pd-top">
+        <div className="pd-gallery">
+          {images.length > 1 && (
+            <div className="pd-thumbs">
+              {images.map((img, i) => (
+                <button key={img.url} type="button" className={i === imageIndex ? 'on' : ''} aria-label={`${i + 1}번째 사진`} onClick={() => setImageIndex(i)}>
+                  <img src={img.url} alt="" />
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="pd-main">
             {image && <img src={image.url} alt={image.alt ?? product.productName} />}
-            {product.soldOut && <span className="badge">품절</span>}
+            {product.soldOut && <span className="tile-badge">SOLD OUT</span>}
+            {images.length > 1 && <>
+              <button type="button" className="pd-nav prev" aria-label="이전 사진" onClick={() => setImageIndex((imageIndex - 1 + images.length) % images.length)}>‹</button>
+              <button type="button" className="pd-nav next" aria-label="다음 사진" onClick={() => setImageIndex((imageIndex + 1) % images.length)}>›</button>
+              <span className="pd-count">{imageIndex + 1} / {images.length}</span>
+            </>}
           </div>
           {image?.credit && (
             <p className="credit">
@@ -86,57 +103,52 @@ export default function ProductDetailPage() {
               <a href={image.credit.pageUrl ?? 'https://unsplash.com'} target="_blank" rel="noreferrer">{image.credit.source}</a>
             </p>
           )}
-          {color && color.images.length > 1 && (
-            <div className="thumbs">
-              {color.images.map((img, i) => (
-                <button key={img.url} type="button" className={i === imageIndex ? 'on' : ''} onClick={() => setImageIndex(i)}>
-                  <img src={img.url} alt="" />
+        </div>
+
+        <div className="pd-buy">
+          <p className="pd-brand">SLOW ARCHIVE</p>
+          <h1>{product.productName}</h1>
+          <p className="pd-price">{formatPrice(product.price)}</p>
+          {product.description && <p className="pd-desc">{product.description.split('\n')[0]}</p>}
+
+          <div className="pd-opt">
+            <span className="pd-label">COLOR <em>{color?.name}</em></span>
+            <div className="pd-colors">
+              {product.colors.map((c) => (
+                <button key={c.code} type="button" className={c.code === color?.code ? 'on' : ''} title={c.name} aria-label={c.name}
+                        onClick={() => { setColorCode(c.code); setSizeCode(null); setImageIndex(0); setCartMsg(null) }}>
+                  {c.images[0] ? <img src={c.images[0].url} alt="" /> : <span style={{ background: c.hex }} />}
                 </button>
               ))}
             </div>
-          )}
-        </div>
-
-        <div className="buy">
-          <p className="card-cat">
-            {product.categoryName}
-            {product.seasonYear && product.seasonName && <> · {product.seasonYear} {product.seasonName}</>}
-          </p>
-          <h1>{product.productName}</h1>
-          <p className="detail-price">{formatPrice(product.price)}</p>
-
-          <h2 className="label">컬러 <span>{color?.name}</span></h2>
-          <div className="color-options">
-            {product.colors.map((c) => (
-              <button key={c.code} type="button" className={c.code === color?.code ? 'on' : ''} title={c.name}
-                      onClick={() => { setColorCode(c.code); setSizeCode(null); setImageIndex(0); setCartMsg(null) }}>
-                <span style={{ background: c.hex }} />{c.name}
-              </button>
-            ))}
           </div>
 
-          <h2 className="label">사이즈</h2>
-          <div className="size-options">
-            {color?.sizes.map((s) => (
-              <button key={s.sizeCode} type="button" disabled={s.soldOut} className={s.sizeCode === sizeCode ? 'on' : ''}
-                      onClick={() => { setSizeCode(s.sizeCode); setCartMsg(null) }} aria-pressed={s.sizeCode === sizeCode}>
-                {s.sizeName}{s.soldOut && <small> 품절</small>}
-              </button>
-            ))}
+          <div className="pd-opt">
+            <span className="pd-label">SIZE</span>
+            <div className="pd-sizes">
+              {color?.sizes.map((s) => (
+                <button key={s.sizeCode} type="button" disabled={s.soldOut} className={s.sizeCode === sizeCode ? 'on' : ''}
+                        onClick={() => { setSizeCode(s.sizeCode); setCartMsg(null) }} aria-pressed={s.sizeCode === sizeCode}>
+                  {s.sizeName}
+                </button>
+              ))}
+            </div>
+            {product.measurements.rows.length > 0 && <a href="#pd-size" className="pd-guide">사이즈 가이드</a>}
           </div>
 
-          <div className="selected">
-            {product.soldOut ? '모든 사이즈가 품절이에요'
-              : size ? <>선택: {color?.name} / {size.sizeName} <code>{size.skuCode}</code></>
-              : '사이즈를 골라 주세요'}
-          </div>
-          <div className="buy-row">
+          <div className="pd-opt">
+            <span className="pd-label">수량</span>
             <div className="stepper">
               <button type="button" aria-label="하나 빼기" disabled={qty <= 1} onClick={() => setQty(qty - 1)}>−</button>
               <span aria-live="polite">{qty}</span>
               <button type="button" aria-label="하나 더하기" disabled={qty >= product.maxOrderQuantity} onClick={() => setQty(qty + 1)}>+</button>
             </div>
-            <button type="button" className="btn-main add-cart" disabled={!size || adding} onClick={addToCart}>
+          </div>
+
+          {product.soldOut && <p className="pd-soldout">모든 사이즈가 품절이에요</p>}
+          <div className="pd-actions">
+            <button type="button" className="pd-buy-now" disabled={product.soldOut || adding} onClick={() => addToCart('cart')}>구매하기</button>
+            <button type="button" className="pd-add" disabled={product.soldOut || adding} onClick={() => addToCart()}>
               {adding ? '담는 중…' : '장바구니 담기'}
             </button>
           </div>
@@ -145,23 +157,37 @@ export default function ProductDetailPage() {
               {cartMsg.text}{cartMsg.ok && <> <Link to="/cart">장바구니 보기 ›</Link></>}
             </p>
           )}
-          <p className="hint">한 번에 최대 {product.maxOrderQuantity}개까지 주문할 수 있어요(컬러·사이즈 합계).</p>
-          {!product.returnable && <p className="warn">⚠️ 교환·반품 제한: {product.returnLimitReason}</p>}
+          <ul className="pd-perks">
+            <li>50,000원 이상 무료 배송</li>
+            <li>구매 확정 전 교환·반품 신청</li>
+            <li>한 번에 {product.maxOrderQuantity}개까지 주문</li>
+          </ul>
+          {!product.returnable && <p className="warn">교환·반품 제한: {product.returnLimitReason}</p>}
         </div>
       </div>
 
-      {product.description && (
-        <section>
-          <h2>상품 설명</h2>
-          <p className="description">{product.description}</p>
-        </section>
-      )}
+      <nav className="pd-tabs">
+        <a href="#pd-info">상품 정보</a>
+        {product.measurements.rows.length > 0 && <a href="#pd-size">사이즈</a>}
+        {product.notices.length > 0 && <a href="#pd-notice">상품정보제공고시</a>}
+        <a href="#pd-review">리뷰</a>
+      </nav>
+
+      <section id="pd-info" className="pd-section">
+        <h2>DETAIL</h2>
+        <div className="pd-detail">
+          <div className="pd-detail-imgs">
+            {images.slice(1, 4).map((img) => <img key={img.url} src={img.url} alt="" loading="lazy" />)}
+          </div>
+          {product.description && <p className="description">{product.description}</p>}
+        </div>
+      </section>
 
       {product.measurements.rows.length > 0 && (
-        <section>
-          <h2>실측 사이즈 <small>(cm, 재는 방법에 따라 1~3cm 차이가 날 수 있어요)</small></h2>
+        <section id="pd-size" className="pd-section">
+          <h2>SIZE <small>(cm, 재는 방법에 따라 1~3cm 차이가 날 수 있어요)</small></h2>
           <div className="table-wrap">
-            <table>
+            <table className="pd-table">
               <thead>
                 <tr><th>항목</th>{product.measurements.sizes.map((s) => <th key={s}>{s}</th>)}</tr>
               </thead>
@@ -176,19 +202,17 @@ export default function ProductDetailPage() {
       )}
 
       {product.notices.length > 0 && (
-        <section>
-          <h2>상품정보제공고시</h2>
-          <div className="table-wrap">
-            <table className="notice">
-              <tbody>
-                {product.notices.map((n) => <tr key={n.name}><th>{n.name}</th><td>{n.value}</td></tr>)}
-              </tbody>
-            </table>
-          </div>
+        <section id="pd-notice" className="pd-section">
+          <h2>PRODUCT INFO</h2>
+          <dl className="pd-notice">
+            {product.notices.map((n) => <div key={n.name}><dt>{n.name}</dt><dd>{n.value}</dd></div>)}
+          </dl>
         </section>
       )}
 
-      <ProductReviews productCode={product.productCode} />
+      <section id="pd-review" className="pd-section">
+        <ProductReviews productCode={product.productCode} />
+      </section>
     </article>
   )
 }

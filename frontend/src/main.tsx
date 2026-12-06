@@ -6,6 +6,7 @@ import Layout from './Layout'
 import FindAccountPage from './pages/FindAccountPage'
 import AgentConnectPage from './pages/AgentConnectPage'
 import AdminAgentsPage from './admin/AdminAgentsPage'
+import HomePage from './pages/HomePage'
 import ProductListPage from './pages/ProductListPage'
 import ProductDetailPage from './pages/ProductDetailPage'
 import CodeViewerPage from './pages/CodeViewerPage'
@@ -50,7 +51,8 @@ const router = createBrowserRouter([
   {
     element: <Layout />,
     children: [
-      { path: '/', element: <ProductListPage /> },
+      { path: '/', element: <HomePage /> },
+      { path: '/shop', element: <ProductListPage /> },   // 전체 상품(신상품 순)·검색
       { path: '/category/:code', element: <ProductListPage /> },
       { path: '/products/:code', element: <ProductDetailPage /> },
       { path: '/signup', element: <SignupPage /> },

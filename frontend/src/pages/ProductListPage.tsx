@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useOutletContext, useParams, useSearchParams } from 'react-router'
-import { fetchProducts, formatPrice, type CategoryNode, type Page, type ProductCard, type Sort } from '../api/product'
+import { fetchProducts, type CategoryNode, type Page, type ProductCard, type Sort } from '../api/product'
+import ProductTile from '../components/ProductTile'
 
 const SORTS: { value: Sort; label: string }[] = [
   { value: 'new', label: '신상품순' },
@@ -8,7 +9,7 @@ const SORTS: { value: Sort; label: string }[] = [
   { value: 'priceDesc', label: '높은 가격순' },
 ]
 
-// 상품 목록: /  (전체) · /category/OUTER (대분류) · /category/OUTER-CT (소분류). 정렬·페이지는 주소 뒤 ?sort=&page=
+// 상품 목록: /shop (전체·검색 ?q=) · /category/OUTER (대분류) · /category/OUTER-CT (소분류). 정렬·페이지는 주소 뒤 ?sort=&page=
 export default function ProductListPage() {
   const { code } = useParams()
   const categories = useOutletContext<CategoryNode[]>()
@@ -47,7 +48,7 @@ export default function ProductListPage() {
     <>
       <div className="list-head">
         <h1>
-          {keyword ? <>‘{keyword}’ 검색 결과</> : !code ? '전체 상품' : top ? (
+          {keyword ? <>‘{keyword}’ 검색 결과</> : !code ? 'NEW ARRIVALS' : top ? (
             <>{leaf ? <><Link to={`/category/${top.code}`}>{top.name}</Link> <span className="crumb">›</span> {leaf.name}</> : top.name}</>
           ) : code}
           {data && !loading && <span className="count">{data.total.toLocaleString('ko-KR')}개</span>}
@@ -77,23 +78,8 @@ export default function ProductListPage() {
           : <p className="empty">판매 중인 상품이 없어요</p>
       )}
 
-      <ul className={`grid${loading ? ' loading' : ''}`}>
-        {data?.items.map((p) => (
-          <li key={p.productCode} className={p.soldOut ? 'sold-out' : ''}>
-            <Link to={`/products/${p.productCode}`}>
-              <div className="thumb">
-                {p.imageUrl && <img src={p.imageUrl} alt={p.imageAlt ?? p.productName} loading="lazy" />}
-                {p.soldOut && <span className="badge">품절</span>}
-              </div>
-              <div className="card-cat">{p.categoryName}</div>
-              <div className="card-name">{p.productName}</div>
-              <div className="card-price">{formatPrice(p.price)}</div>
-              <div className="swatches">
-                {p.colors.map((c) => <span key={c.code} title={c.name} style={{ background: c.hex }} />)}
-              </div>
-            </Link>
-          </li>
-        ))}
+      <ul className={`tiles${loading ? ' loading' : ''}`}>
+        {data?.items.map((p) => <ProductTile key={p.productCode} p={p} />)}
       </ul>
 
       {data && data.totalPages > 1 && <Pager page={data.page} totalPages={data.totalPages} onGo={(n) => go({ page: n })} />}

@@ -48,9 +48,10 @@ public class DemoProductSeeder {
     public record TopCategory(String code, String name, List<LeafCategory> children) {}
     public record LeafCategory(String code, String name, String size, String notice, String season,
                                List<Long> price, List<DemoProduct> products) {}
-    /** 상품 하나 = 컬러마다 사진 1장 (첫 번째가 대표 컬러) */
-    public record DemoProduct(List<Photo> colors) {}
-    public record Photo(String photoId, String url, String pageUrl, String photographer, String photographerUrl, String alt, String color) {}
+    /** 상품 하나 = 컬러 목록 (첫 번째가 대표 컬러). name이 있으면 그 이름, 없으면 자동 이름 */
+    public record DemoProduct(String name, List<Photo> colors) {}
+    /** 컬러 하나: 대표 사진 url + 그 컬러 사진 여러 장(images, 없으면 url 1장) */
+    public record Photo(String photoId, String url, List<String> images, String pageUrl, String photographer, String photographerUrl, String alt, String color) {}
 
     private final ProductAdminService products;
     private final InventoryAdminService inventory;
@@ -111,7 +112,7 @@ public class DemoProductSeeder {
                     int seq = seqByLeaf.merge(leaf.code(), 1, Integer::sum);
                     LocalDate day = saleDay(leaf.season(), random);
                     LocalDateTime saleStart = day.atTime(10, random.nextInt(6) * 10);
-                    String name = DemoNames.uniqueName(leaf.code(), random, usedNames);
+                    String name = product.name() != null ? product.name() : DemoNames.uniqueName(leaf.code(), random, usedNames);
                     long price = DemoNames.price(leaf.price().get(0), leaf.price().get(1), random);
                     plans.add(new Plan(leaf, product, seq, saleStart, name, price, random.nextLong()));
                 }
@@ -209,7 +210,11 @@ public class DemoProductSeeder {
         for (Photo photo : photos) {
             long pc = products.addColor(writer, productId, m.colorIds().get(photo.color()));
             skus.addAll(products.addSkusForAllSizes(writer, productId, pc));
-            products.addMedia(writer, productId, pc, photo.url(), m.colorNames().get(photo.color()) + " " + p.name());
+            List<String> images = photo.images() == null || photo.images().isEmpty() ? List.of(photo.url()) : photo.images();
+            int k = 0;
+            for (String url : images) {
+                products.addMedia(writer, productId, pc, url, m.colorNames().get(photo.color()) + " " + p.name() + (++k > 1 ? " " + k : ""));
+            }
         }
         List<Long> sizeIds = jdbc.sql("SELECT size_id FROM size WHERE size_group_id = ? ORDER BY display_order")
                 .param(groupId).query(Long.class).list();

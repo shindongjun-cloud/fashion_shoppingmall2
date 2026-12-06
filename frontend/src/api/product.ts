@@ -9,6 +9,7 @@ export type ProductCard = {
   categoryName: string
   price: number
   imageUrl: string | null
+  hoverImageUrl?: string | null   // 두 번째 사진 (마우스를 올리면)
   imageAlt: string | null
   colors: ColorChip[]
   soldOut: boolean

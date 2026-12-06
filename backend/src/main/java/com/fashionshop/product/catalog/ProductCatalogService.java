@@ -56,7 +56,7 @@ public class ProductCatalogService {
 
     public record ProductCard(String productCode, String productName, String categoryCode, String categoryName,
                               long price, String imageUrl, String imageAlt, List<ColorChip> colors,
-                              boolean soldOut, LocalDateTime saleStartAt) {}
+                              boolean soldOut, LocalDateTime saleStartAt, String hoverImageUrl) {}
 
     public record Page<T>(List<T> items, int page, int pageSize, long total, int totalPages) {}
 
@@ -192,6 +192,9 @@ public class ProductCatalogService {
                        (SELECT m.alt_text FROM product_media m JOIN product_color pc2 ON pc2.product_color_id = m.product_color_id
                          WHERE m.product_id = p.product_id AND pc2.status = 'SALE_STATUS.ON_SALE' AND m.display_order = 1
                          ORDER BY pc2.display_order LIMIT 1) AS image_alt,
+                       (SELECT m.media_url FROM product_media m JOIN product_color pc2 ON pc2.product_color_id = m.product_color_id
+                         WHERE m.product_id = p.product_id AND pc2.status = 'SALE_STATUS.ON_SALE' AND m.display_order = 2
+                         ORDER BY pc2.display_order LIMIT 1) AS hover_url,
                        (SELECT GROUP_CONCAT(CONCAT(co.color_code, '|', co.color_name, '|', co.color_hex) ORDER BY pc3.display_order SEPARATOR ',')
                           FROM product_color pc3 JOIN color co ON co.color_id = pc3.color_id
                          WHERE pc3.product_id = p.product_id AND pc3.status = 'SALE_STATUS.ON_SALE') AS colors,
@@ -204,7 +207,7 @@ public class ProductCatalogService {
                 .query((rs, i) -> new ProductCard(rs.getString("product_code"), rs.getString("product_name"),
                         rs.getString("category_code"), rs.getString("category_name"), rs.getLong("price"),
                         rs.getString("image_url"), rs.getString("image_alt"), parseColors(rs.getString("colors")),
-                        rs.getBoolean("sold_out"), rs.getObject("sale_start_at", LocalDateTime.class)))
+                        rs.getBoolean("sold_out"), rs.getObject("sale_start_at", LocalDateTime.class), rs.getString("hover_url")))
                 .list();
         int totalPages = (int) Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE);
         return new Page<>(items, safePage, PAGE_SIZE, total, totalPages);

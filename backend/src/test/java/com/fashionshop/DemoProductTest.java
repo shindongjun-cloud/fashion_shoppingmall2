@@ -71,16 +71,31 @@ class DemoProductTest extends IntegrationTest {
     }
 
     @Test
-    void 실제_데모_사진은_모두_작가_출처를_찾을_수_있다() throws Exception {
-        // products.json 모양이 바뀌어도 출처(작가 + Unsplash)가 사라지지 않게 (사진 아래 표시 = 라이선스 조건, 검증 필요)
+    void 데모_상품_사진은_모두_파일이_있고_상품마다_여러_장_컬러도_여러_개다() throws Exception {
+        // products.json = 직접 모은 사진(frontend/public/images/products). 이름이 같으면 같은 상품이라 상품마다 여러 장, 사진 색마다 컬러(scripts/photo-colors.json)
         var root = json.readTree(new ClassPathResource("demo/products.json").getInputStream());
-        int n = 0;
-        for (var top : root.path("categories")) for (var leaf : top.path("children")) for (var product : leaf.path("products"))
-            for (var photo : product.path("colors")) {
-                assertThat(credits.find(photo.path("url").asString())).as(photo.path("photoId").asString()).isNotNull();
-                n++;
+        var pub = java.nio.file.Path.of("../frontend/public");
+        int products = 0, photos = 0, multiColor = 0;
+        for (var top : root.path("categories")) for (var leaf : top.path("children")) for (var product : leaf.path("products")) {
+            products++;
+            assertThat(product.path("name").asString("")).isNotBlank();
+            int perProduct = 0;
+            java.util.Set<String> codes = new java.util.HashSet<>();
+            if (product.path("colors").size() > 1) multiColor++;
+            for (var color : product.path("colors")) {
+                assertThat(codes.add(color.path("color").asString())).as("컬러 중복 " + product.path("name").asString()).isTrue();
+                assertThat(color.path("images").size()).isGreaterThanOrEqualTo(1);
+                perProduct += color.path("images").size();
+                for (var url : color.path("images")) {
+                    if (java.nio.file.Files.isDirectory(pub.resolve("images/products"))) assertThat(pub.resolve(url.asString().substring(1))).exists();
+                    photos++;
+                }
             }
-        assertThat(n).isGreaterThan(100);
+            assertThat(perProduct).as(product.path("name").asString()).isGreaterThanOrEqualTo(3);
+        }
+        assertThat(products).isEqualTo(104);
+        assertThat(multiColor).isGreaterThan(50);
+        assertThat(photos).isGreaterThan(500);
     }
 
     private long count(String sql) {

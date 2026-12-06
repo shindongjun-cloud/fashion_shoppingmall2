@@ -71,7 +71,7 @@ final class DemoNames {
     static String description(String leafCode, String name, String colorName, Random r) {
         String fit = switch (leafCode.substring(0, leafCode.indexOf('-'))) {
             case "OUTER" -> "레이어드하기 좋은 여유 있는 품으로, 데일리 아우터로 활용하기 좋아요.";
-            case "TOP", "KNIT" -> "단독으로도, 아우터 안에 받쳐 입기에도 부담 없는 기본 실루엣이에요.";
+            case "TOP", "KNIT", "SHIRT" -> "단독으로도, 아우터 안에 받쳐 입기에도 부담 없는 기본 실루엣이에요.";
             case "BOTTOM" -> "허리부터 밑단까지 자연스럽게 떨어지는 라인으로 어떤 상의와도 잘 어울려요.";
             case "SETUP" -> "상·하의를 함께 입어도, 따로 나눠 입어도 좋은 셋업 구성이에요.";
             case "SHOES" -> "발볼과 쿠션을 고려한 편안한 착화감으로 하루 종일 신기 좋아요.";
@@ -194,7 +194,7 @@ final class DemoNames {
             case "OUTER-CT" -> "겉감: 울 70%, 폴리에스터 30% / 안감: 폴리에스터 100%";
             case "OUTER-PD" -> "겉감: 나일론 100% / 충전재: 오리털(솜털 80%, 깃털 20%)";
             case "OUTER-JK", "OUTER-JP" -> "겉감: 폴리에스터 65%, 면 35% / 안감: 폴리에스터 100%";
-            case "KNIT-KN", "KNIT-CD", "KNIT-TN" -> "울 50%, 아크릴 30%, 나일론 20%";
+            case "KNIT-KN", "KNIT-CD", "KNIT-TN", "KNIT-PL", "TOP-SW" -> "울 70%, 캐시미어 20%, 나일론 10%";
             case "BOTTOM-DN", "SETUP-DN" -> "면 98%, 폴리우레탄 2%";
             case "BOTTOM-SL", "SETUP-ST" -> "폴리에스터 70%, 레이온 26%, 폴리우레탄 4%";
             case "BOTTOM-TR", "SETUP-TR" -> "면 80%, 폴리에스터 20%";
