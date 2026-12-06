@@ -25,7 +25,7 @@ let i = 0, multi = 0, total = 0;
 for (const t of j.categories) for (const l of t.children) for (const p of l.products) {
   const images = p.colors.flatMap((c) => c.images);            // 지금 묶음을 펼쳐 사진 1번부터
   images.sort((a, b) => parseInt(path.basename(a)) - parseInt(path.basename(b)));
-  const codes = (pick[String(i)] || '').split(' ').filter(Boolean);
+  const codes = (pick[p.name] || '').split(' ').filter(Boolean);
   if (codes.length !== images.length) throw new Error(`${i} ${p.name}: 사진 ${images.length}장, 컬러 ${codes.length}개`);
   const by = new Map();
   codes.forEach((c, k) => {

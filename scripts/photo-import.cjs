@@ -17,7 +17,7 @@ const TOPS = [
   ['SHIRT', 'Shirt', [['SHIRT-SH', '셔츠', 'TOP', 'CLOTHING', 'FW', [98000, 228000]]]],
   ['KNIT', 'Knit', [['KNIT-KN', '니트', 'TOP', 'CLOTHING', 'FW', [149000, 329000]], ['KNIT-CD', '가디건', 'TOP', 'CLOTHING', 'FW', [169000, 349000]], ['KNIT-TN', '터틀넥', 'TOP', 'CLOTHING', 'FW', [159000, 329000]], ['KNIT-PL', '폴로', 'TOP', 'CLOTHING', 'FW', [149000, 289000]]]],
   ['BOTTOM', 'Bottom', [['BOTTOM-SL', '슬랙스', 'BOTTOM', 'CLOTHING', 'FW', [138000, 259000]], ['BOTTOM-DN', '데님', 'BOTTOM', 'CLOTHING', 'FW', [129000, 239000]], ['BOTTOM-PT', '팬츠', 'BOTTOM', 'CLOTHING', 'FW', [118000, 229000]]]],
-  ['SETUP', 'Set-Up', [['SETUP-ST', '셋업', 'TOP', 'CLOTHING', 'FW', [359000, 789000]], ['SETUP-DN', '데님 셋업', 'BOTTOM', 'CLOTHING', 'FW', [189000, 289000]]]],
+  ['SETUP', 'Set-Up', [['SETUP-ST', '셋업', 'TOP', 'CLOTHING', 'FW', [359000, 789000]]]],
   ['ACC', 'Acc', [['ACC-MF', '머플러', 'FREE', 'ACCESSORY', 'FW', [129000, 289000]], ['ACC-CP', '모자', 'FREE', 'ACCESSORY', null, [69000, 129000]], ['ACC-BG', '가방', 'FREE', 'BAG', null, [189000, 459000]], ['ACC-BT', '벨트', 'FREE', 'ACCESSORY', null, [89000, 169000]], ['ACC-SK', '양말', 'FREE', 'CLOTHING', null, [19000, 39000]]]],
   ['SHOES', 'Shoes', [['SHOES-SN', '스니커즈', 'SHOES', 'SHOES', null, [229000, 389000]], ['SHOES-BT', '부츠', 'SHOES', 'SHOES', null, [389000, 589000]], ['SHOES-DR', '구두·로퍼', 'SHOES', 'SHOES', null, [329000, 489000]], ['SHOES-SL', '뮬', 'SHOES', 'SHOES', 'SS', [259000, 389000]]]],
 ];
@@ -29,7 +29,7 @@ function leafOf(top, n) {
     case 'SHIRT': return 'SHIRT-SH';
     case 'KNIT': return has('CARDIGAN') ? 'KNIT-CD' : has('TURTLE') ? 'KNIT-TN' : has('POLO') ? 'KNIT-PL' : 'KNIT-KN';
     case 'BOTTOM': return has('DENIM', 'JEANS', 'RISO') ? 'BOTTOM-DN' : has('SLACKS', 'TROPICAL') ? 'BOTTOM-SL' : 'BOTTOM-PT';
-    case 'SETUP': return has('DENIM') ? 'SETUP-DN' : 'SETUP-ST';
+    case 'SETUP': return has('DENIM') ? 'BOTTOM-DN' : 'SETUP-ST';   // 데님 바지는 셋업이 아니라 바텀 데님
     case 'ACC': return has('BAG', 'BACKPACK', 'BRIEFCASE') ? 'ACC-BG' : has('STOLE') ? 'ACC-MF' : has('CAP') ? 'ACC-CP' : has('BELT') ? 'ACC-BT' : has('SOCKS') ? 'ACC-SK' : has('BAG', 'BACKPACK', 'BRIEFCASE') ? 'ACC-BG' : null;
     case 'SHOES': return has('SNEAKERS') ? 'SHOES-SN' : has('BOOTS') ? 'SHOES-BT' : has('MULE') ? 'SHOES-SL' : 'SHOES-DR';
   }

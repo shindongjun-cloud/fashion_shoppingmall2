@@ -1967,6 +1967,55 @@
          "color": "IV"
         }
        ]
+      },
+      {
+       "name": "Hard Twist Denim 5P Pants",
+       "colors": [
+        {
+         "url": "/images/products/hard-twist-denim-5p-pants/1.webp",
+         "images": [
+          "/images/products/hard-twist-denim-5p-pants/1.webp",
+          "/images/products/hard-twist-denim-5p-pants/2.webp",
+          "/images/products/hard-twist-denim-5p-pants/3.webp",
+          "/images/products/hard-twist-denim-5p-pants/4.webp",
+          "/images/products/hard-twist-denim-5p-pants/5.webp"
+         ],
+         "alt": "Hard Twist Denim 5P Pants",
+         "color": "DN"
+        }
+       ]
+      },
+      {
+       "name": "Hard Twist Denim Wide Pants",
+       "colors": [
+        {
+         "url": "/images/products/hard-twist-denim-wide-pants/1.webp",
+         "images": [
+          "/images/products/hard-twist-denim-wide-pants/1.webp",
+          "/images/products/hard-twist-denim-wide-pants/2.webp",
+          "/images/products/hard-twist-denim-wide-pants/3.webp",
+          "/images/products/hard-twist-denim-wide-pants/4.webp"
+         ],
+         "alt": "Hard Twist Denim Wide Pants",
+         "color": "DN"
+        }
+       ]
+      },
+      {
+       "name": "Selvedge Faded Heavy Denim Wide Pants",
+       "colors": [
+        {
+         "url": "/images/products/selvedge-faded-heavy-denim-wide-pants/1.webp",
+         "images": [
+          "/images/products/selvedge-faded-heavy-denim-wide-pants/1.webp",
+          "/images/products/selvedge-faded-heavy-denim-wide-pants/2.webp",
+          "/images/products/selvedge-faded-heavy-denim-wide-pants/3.webp",
+          "/images/products/selvedge-faded-heavy-denim-wide-pants/4.webp"
+         ],
+         "alt": "Selvedge Faded Heavy Denim Wide Pants",
+         "color": "SB"
+        }
+       ]
       }
      ]
     },
@@ -2326,68 +2375,6 @@
          ],
          "alt": "Wool Fulling Flannel Double-Breasted Setup",
          "color": "BK"
-        }
-       ]
-      }
-     ]
-    },
-    {
-     "code": "SETUP-DN",
-     "name": "데님 셋업",
-     "size": "BOTTOM",
-     "notice": "CLOTHING",
-     "season": "FW",
-     "price": [
-      189000,
-      289000
-     ],
-     "products": [
-      {
-       "name": "Hard Twist Denim 5P Pants",
-       "colors": [
-        {
-         "url": "/images/products/hard-twist-denim-5p-pants/1.webp",
-         "images": [
-          "/images/products/hard-twist-denim-5p-pants/1.webp",
-          "/images/products/hard-twist-denim-5p-pants/2.webp",
-          "/images/products/hard-twist-denim-5p-pants/3.webp",
-          "/images/products/hard-twist-denim-5p-pants/4.webp",
-          "/images/products/hard-twist-denim-5p-pants/5.webp"
-         ],
-         "alt": "Hard Twist Denim 5P Pants",
-         "color": "DN"
-        }
-       ]
-      },
-      {
-       "name": "Hard Twist Denim Wide Pants",
-       "colors": [
-        {
-         "url": "/images/products/hard-twist-denim-wide-pants/1.webp",
-         "images": [
-          "/images/products/hard-twist-denim-wide-pants/1.webp",
-          "/images/products/hard-twist-denim-wide-pants/2.webp",
-          "/images/products/hard-twist-denim-wide-pants/3.webp",
-          "/images/products/hard-twist-denim-wide-pants/4.webp"
-         ],
-         "alt": "Hard Twist Denim Wide Pants",
-         "color": "DN"
-        }
-       ]
-      },
-      {
-       "name": "Selvedge Faded Heavy Denim Wide Pants",
-       "colors": [
-        {
-         "url": "/images/products/selvedge-faded-heavy-denim-wide-pants/1.webp",
-         "images": [
-          "/images/products/selvedge-faded-heavy-denim-wide-pants/1.webp",
-          "/images/products/selvedge-faded-heavy-denim-wide-pants/2.webp",
-          "/images/products/selvedge-faded-heavy-denim-wide-pants/3.webp",
-          "/images/products/selvedge-faded-heavy-denim-wide-pants/4.webp"
-         ],
-         "alt": "Selvedge Faded Heavy Denim Wide Pants",
-         "color": "SB"
         }
        ]
       }
