@@ -12,6 +12,8 @@ import com.fashionshop.customer.MyAccountService;
 /** 내 계정 관리: 비밀번호 변경(다른 기기 로그아웃), 휴대폰·이메일 변경, 배송지 관리, 아이디 찾기, 비밀번호 재설정(잠금 풀림), 상품 검색 */
 class MyAccountTest extends AdminOrderTestBase {
 
+    @org.springframework.beans.factory.annotation.Autowired com.fashionshop.customer.PhoneVerificationService phones;
+
     @Autowired MyAccountService my;
 
     String loginId(long memberId) {
@@ -38,7 +40,19 @@ class MyAccountTest extends AdminOrderTestBase {
     @Test
     void 휴대폰_이메일_마케팅_배송지를_바꾼다() throws Exception {
         Member m = member();
-        assertThat(m.b().post("/api/me/phone", "{\"phone\":\"010-9876-5432\"}").body()).contains("5432");
+        // 휴대폰 변경: 새 번호로 인증번호(가짜 문자) → 확인 → 변경. 인증 없이 바꾸면 거부
+        assertThat(m.b().post("/api/me/phone", "{\"phone\":\"010-9876-5432\"}").body()).contains("휴대폰 인증을 먼저");
+        var sentPhone = m.b().post("/api/me/phone/code", "{\"phone\":\"010-9876-1111\"}");
+        assertThat(sentPhone.statusCode()).as(sentPhone.body()).isEqualTo(200);
+        assertThat(sentPhone.body()).contains("verificationId").doesNotContain("demoCode");
+        var ps = phones.send("010-9876-5432", "CHANGE_PHONE", m.id(), null);   // 코드를 보려고 서비스로 (문자는 개발용 로그)
+        long pid = ps.verificationId();
+        String pcode = ps.code();
+        assertThat(m.b().post("/api/auth/phone/verify", "{\"verificationId\":" + pid + ",\"phone\":\"010-9876-5432\",\"code\":\"" + pcode + "\"}").statusCode())
+                .isEqualTo(200);
+        assertThat(m.b().post("/api/me/phone", "{\"phone\":\"010-9876-5432\",\"verificationId\":" + pid + "}").body()).contains("5432");
+        // 같은 인증으로 또 바꿀 수 없어요
+        assertThat(m.b().post("/api/me/phone", "{\"phone\":\"010-9876-5432\",\"verificationId\":" + pid + "}").body()).contains("휴대폰 인증을 먼저");
 
         String newEmail = "chg" + System.nanoTime() % 1000000 + "@example.com";
         var sent = my.requestEmailChange(m.id(), newEmail);

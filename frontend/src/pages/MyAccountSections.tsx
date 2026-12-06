@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import PhoneVerify from '../components/PhoneVerify'
 import { useAuth } from '../auth/AuthContext'
 import { ApiError } from '../api/auth'
 import type { NewAddress } from '../api/order'
@@ -27,6 +28,7 @@ export function AccountBox() {
   const { busy, msg, run } = useRunner()
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [next2, setNext2] = useState('')
   const [phone, setPhone] = useState('')
+  const [phoneVid, setPhoneVid] = useState<number | null>(null)
   const [email, setEmail] = useState(''); const [vid, setVid] = useState<number | null>(null); const [code, setCode] = useState(''); const [demo, setDemo] = useState<string | null>(null)
   if (!me) return null
   const toggle = (k: typeof open) => { setOpen((o) => (o === k ? null : k)); setVid(null); setDemo(null); setCode('') }
@@ -55,10 +57,10 @@ export function AccountBox() {
       )}
       {open === 'phone' && (
         <div className="claim-panel">
-          <label className="claim-field">새 휴대폰 번호<input value={phone} inputMode="tel" placeholder="010-1234-5678" onChange={(e) => setPhone(e.target.value)} /></label>
-          <p className="hint small">데모라 휴대폰 본인 확인(문자 인증)은 하지 않아요.</p>
-          <button type="button" className="btn-main" disabled={busy || !phone.trim()} onClick={() => run(async () => {
-            setMe(await changePhone(phone.trim())); setPhone(''); setOpen(null); return '휴대폰 번호를 바꿨어요'
+          <PhoneVerify phone={phone} onPhone={setPhone} verifiedId={phoneVid} onVerified={setPhoneVid} change />
+          <p className="hint small">새 번호로 받은 인증번호를 확인해야 바꿀 수 있어요. 데모라 실제 문자 대신 화면과 데모 메일함에 보여 줘요.</p>
+          <button type="button" className="btn-main" disabled={busy || phoneVid == null} onClick={() => run(async () => {
+            setMe(await changePhone(phone.trim(), phoneVid!)); setPhone(''); setPhoneVid(null); setOpen(null); return '휴대폰 번호를 바꿨어요'
           })}>바꾸기</button>
         </div>
       )}

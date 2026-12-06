@@ -4,3 +4,15 @@ shop:
     # ⚠️ 데모용: 진짜 메일 발송기가 없어서, 가입 인증 코드를 화면에도 보여 줘요.
     #    이메일 인증의 의미가 없어지므로 진짜 운영에서는 절대 켜지 않아요 (기본값 false).
     show-code-on-screen: true
+    # 메일·문자를 Mailpit(가짜 메일함, docker compose)으로 보내요. 보낸 것은 http://localhost:8025
+    mode: smtp
+  shipping:
+    # 가짜 택배사: 집하 뒤 step-minutes마다 이동 중 → 배송 출발 → 배송 완료로 바뀌어요(1분 정기 작업이 "업체 조회"로 반영)
+    carrier: fake
+    fake-step-minutes: 2
+    # 송장번호가 가짜라 실제 택배사 조회 링크는 숨기고, 주문 상세에 배송 단계를 보여 줘요
+    tracking-url: ""
+spring:
+  mail:
+    host: localhost
+    port: 1025

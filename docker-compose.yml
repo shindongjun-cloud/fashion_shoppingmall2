@@ -1,4 +1,4 @@
-# 개발용 MySQL 8.4 (스프링 백엔드용)
+# 개발용 MySQL 8.4 (스프링 백엔드용) + Mailpit (가짜 메일함: 보낸 메일·문자를 http://localhost:8025 에서 봐요)
 # 켜기: docker compose up -d   끄기: docker compose stop   데이터까지 지우기: docker compose down -v
 # 비밀번호는 같은 폴더의 .env에서 읽어요 (.env는 Git에 올라가지 않아요)
 services:
@@ -26,6 +26,17 @@ services:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 5s
       retries: 20
+
+  # 가짜 메일함: 실제로 보내지 않고 받은 메일을 화면에 보여 줘요. 데모 백엔드(demo 프로필)가 SMTP 1025로 보내요
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: shop-mailpit
+    ports:
+      - "1025:1025"   # SMTP (백엔드가 보내는 곳)
+      - "8025:8025"   # 메일함 화면
+    environment:
+      TZ: Asia/Seoul
+      MP_MAX_MESSAGES: 2000
 
 volumes:
   shop-mysql-data:

@@ -2,6 +2,7 @@ package com.fashionshop.customer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Component;
  * ⚠️ 운영에 올리기 전에 진짜 발송기로 바꿔야 해요 (로그에 인증 코드가 남으면 안 돼요).
  */
 @Component
+@ConditionalOnProperty(name = "shop.mail.mode", havingValue = "log", matchIfMissing = true)
 public class LogMailer implements ShopMailer {
 
     private static final Logger log = LoggerFactory.getLogger(LogMailer.class);
@@ -32,5 +34,10 @@ public class LogMailer implements ShopMailer {
     public String sendOrderNotice(String email, String subject, String body) {
         log.info("[개발용 메일] {} 로 보낼 주문 알림: {} / {}", CustomerAccountService.maskEmail(email), subject, body);
         return null;
+    }
+
+    @Override
+    public void sendPhoneCode(String phoneDigits, String code) {
+        log.info("[개발용 문자] {} 로 보낼 인증번호: {} (3분 안에 입력)", CustomerAccountService.maskPhone(phoneDigits), code);
     }
 }

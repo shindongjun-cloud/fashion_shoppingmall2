@@ -154,7 +154,8 @@ function Shell() {
             <Link to="/my">내 정보</Link>
           </div>
         </div>
-        <p className="sa-footer-note">포트폴리오용 데모 쇼핑몰입니다. 실제로 판매하지 않아요. 상품·화보 사진은 데모 표시용이에요.</p>
+        <p className="sa-footer-note">포트폴리오용 데모 쇼핑몰입니다. 실제로 판매하지 않아요. 상품·화보 사진은 데모 표시용이에요.
+          메일·문자는 실제로 보내지 않고 <a href="http://localhost:8025" target="_blank" rel="noreferrer">데모 메일함</a>에서 볼 수 있어요.</p>
       </footer>
     </div>
   )

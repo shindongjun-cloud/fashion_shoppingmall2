@@ -853,3 +853,15 @@ table.info th, table.info td { padding: 10px 12px; border: 1px solid #eee; }
   .sa-footer-inner { grid-template-columns: 1fr; padding: 40px 16px 20px; }
   .sa-footer-note { padding: 16px; }
 }
+
+/* 배송 단계 (주문 상세): 집하 완료 → 이동 중 → 배송 출발 → 배송 완료 */
+.track-steps { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin: 12px 0 8px; padding: 0; }
+.track-steps li { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; font-size: 12px; color: #a39a90; }
+.track-steps li::before { content: ''; position: absolute; top: 6px; left: -50%; width: 100%; height: 2px; background: #ddd5cb; z-index: 0; }
+.track-steps li:first-child::before { display: none; }
+.track-steps li.done { color: #2b2420; }
+.track-steps li.done::before { background: #3a2f28; }
+.track-dot { position: relative; z-index: 1; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #ddd5cb; background: #fff; }
+.track-steps li.done .track-dot { border-color: #3a2f28; background: #3a2f28; }
+.track-label { font-weight: 600; }
+.track-time { min-height: 1em; font-size: 11px; color: #8a8178; }

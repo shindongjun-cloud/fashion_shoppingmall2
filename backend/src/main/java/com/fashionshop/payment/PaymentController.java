@@ -49,7 +49,9 @@ public class PaymentController {
 
     @PostMapping("/api/payments/confirm")
     public Outcome confirm(@AuthenticationPrincipal CustomerPrincipal me, @RequestBody ConfirmRequest req) {
-        return payments.confirm(me.memberId(), req.paymentKey(), req.orderId(), req.amount());
+        Outcome out = payments.confirm(me.memberId(), req.paymentKey(), req.orderId(), req.amount());
+        payments.dispatchNotices("CUSTOMER:" + me.memberId());   // 주문 완료 메일 (실패해도 결제 결과는 그대로)
+        return out;
     }
 
     public record FailRequest(String orderId, String code, String message) {

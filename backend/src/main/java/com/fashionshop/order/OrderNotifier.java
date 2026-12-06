@@ -21,6 +21,7 @@ import com.fashionshop.customer.ShopMailer;
  * 주문 알림: 회원 알림 기록(member_notification)에 남기고 메일로 보내요.
  * 지금 발송기는 LogMailer(서버 로그)라 실제로 나가지 않아요. 업체를 붙이면 ShopMailer 구현만 바꿔요.
  *
+ * - 결제 완료(PAYMENT_DONE): 주문 완료 안내. 비회원이면 주문번호와 비회원 주문 조회 방법을 함께 보내요
  * - 배송 완료(DELIVERED): "MM월 dd일 자동 구매 확정 예정"을 함께 알려요
  * - 구매 확정 예정(CONFIRM_SOON): 확정 하루 전. 같은 주문·같은 확정일로는 한 번만 (V26 조건부 고유키)
  * 발송 순서(아웃박스): 업무 거래 안에서는 기록을 "대기"로만 남겨요(delivered, confirmSoon). 거래가 끝난 뒤 호출한 쪽이
@@ -45,6 +46,11 @@ public class OrderNotifier {
         this.crypto = crypto;
         this.mailer = mailer;
         this.tx = new TransactionTemplate(txm);
+    }
+
+    /** 결제 완료(주문 완료) 알림을 대기로 남겨요 (결제 완료 거래 안에서) */
+    public void paid(long orderId, String by) {
+        record(orderId, "NOTIFICATION_TYPE.PAYMENT_DONE", "ORDER_PAID", null, by);
     }
 
     /** 배송 완료 알림을 대기로 남겨요 (호출하는 쪽 트랜잭션 안에서). 기준일 = 확정 예정일 */
@@ -107,7 +113,7 @@ public class OrderNotifier {
     public int dispatchPending(String by) {
         List<Long> ids = jdbc.sql("""
                 SELECT member_notification_id FROM member_notification
-                 WHERE status = 'NOTIFICATION_STATUS.PENDING' AND template_code IN ('ORDER_DELIVERED', 'ORDER_CONFIRM_SOON', 'CLAIM_RECEIVED', 'PICKUP_REGISTERED', 'RETURN_REJECTED', 'REFUND_DONE', 'EXCHANGE_SHIPPED')
+                 WHERE status = 'NOTIFICATION_STATUS.PENDING' AND template_code IN ('ORDER_PAID', 'ORDER_DELIVERED', 'ORDER_CONFIRM_SOON', 'CLAIM_RECEIVED', 'PICKUP_REGISTERED', 'RETURN_REJECTED', 'REFUND_DONE', 'EXCHANGE_SHIPPED')
                  ORDER BY member_notification_id LIMIT 200""").query(Long.class).list();
         int done = 0;
         for (long id : ids) {
@@ -124,7 +130,7 @@ public class OrderNotifier {
     private boolean dispatchOne(long id, String by) {
         Map<String, Object> n = jdbc.sql("""
                 SELECT n.order_id, n.template_code, n.notice_base_date, n.notification_type, o.order_no, oo.orderer_email_encrypted, c.claim_no,
-                       n.created_at
+                       n.created_at, o.orderer_type = 'CUSTOMER_TYPE.GUEST' AS is_guest, o.final_payment_amount
                   FROM member_notification n JOIN orders o ON o.order_id = n.order_id JOIN order_orderer oo ON oo.order_id = n.order_id
                   LEFT JOIN claim c ON c.claim_id = n.claim_id
                  WHERE n.member_notification_id = ? AND n.status = 'NOTIFICATION_STATUS.PENDING' FOR UPDATE OF n SKIP LOCKED""")
@@ -135,6 +141,16 @@ public class OrderNotifier {
         String claimNo = (String) n.get("claim_no");
         String subject, body;
         switch ((String) n.get("template_code")) {
+            case "ORDER_PAID" -> {
+                boolean guest = ((Number) n.get("is_guest")).intValue() == 1;
+                subject = "[주문 " + orderNo + "] 주문이 완료됐어요";
+                body = "주문해 주셔서 고마워요. 결제 금액은 " + String.format("%,d", ((Number) n.get("final_payment_amount")).longValue()) + "원이에요.\n"
+                        + "주문번호: " + orderNo + "\n"
+                        + (guest
+                        ? "비회원 주문은 '비회원 주문조회'에서 주문번호와 주문할 때 정한 비밀번호로 확인할 수 있어요. 이 메일을 지우지 말고 보관해 주세요."
+                        : "주문 내역은 로그인 뒤 '주문내역'에서 볼 수 있어요.")
+                        + "\n출고되면 배송 상태를 다시 알려 드려요.";
+            }
             case "ORDER_DELIVERED" -> {
                 subject = "[주문 " + orderNo + "] 배송이 완료됐어요";
                 body = "주문하신 상품이 배송 완료됐어요. " + day + "에 자동으로 구매 확정돼요. 교환·반품은 구매 확정 전에 신청해 주세요.";

@@ -456,9 +456,22 @@ public class OrderService {
     public record RefundInfo(String refundNo, long amount, String status, LocalDateTime completedAt) {
     }
 
-    /** 택배 조회: 중간 경유지는 저장하지 않고 택배사 조회 링크로 보여 줘요 */
+    /** 택배 조회: 중간 경유지는 저장하지 않고 택배사 조회 링크로 보여 줘요. steps = 배송 상태 이력(집하 뒤, 시각 순) */
     public record Tracking(String carrierName, String trackingNo, String status, LocalDateTime pickedUpAt, LocalDateTime deliveredAt, String url,
-                           LocalDateTime notReceivedReportedAt, boolean canReportNotReceived, boolean notReceivedResolved) {
+                           LocalDateTime notReceivedReportedAt, boolean canReportNotReceived, boolean notReceivedResolved, List<TrackStep> steps) {
+    }
+
+    /** 배송 단계 하나: 상태 코드(IN_TRANSIT 등)와 택배사가 알려 준 시각 */
+    public record TrackStep(String status, LocalDateTime at) {
+    }
+
+    private List<TrackStep> trackSteps(long deliveryId) {
+        return jdbc.sql("""
+                SELECT after_status, changed_at FROM delivery_status_history
+                 WHERE delivery_id = ? AND after_status IN ('DELIVERY_STATUS.PICKED_UP', 'DELIVERY_STATUS.IN_TRANSIT', 'DELIVERY_STATUS.OUT_FOR_DELIVERY', 'DELIVERY_STATUS.DELIVERED')
+                 ORDER BY changed_at, status_history_seq""").param(deliveryId)
+                .query((rs, i) -> new TrackStep(rs.getString(1).substring("DELIVERY_STATUS.".length()), rs.getTimestamp(2).toLocalDateTime()))
+                .list();
     }
 
     public record OrderListItem(String orderNo, String status, LocalDateTime orderedAt, String orderName, long finalAmount, int itemCount) {
@@ -546,14 +559,15 @@ public class OrderService {
         // 집하된 배송만 (송장이 있어도 집하 전이면 택배사 조회가 안 돼요)
         List<Tracking> trackings = jdbc.sql("""
                 SELECT COALESCE(c.customer_code_name, c.admin_code_name), d.tracking_no, d.status, d.picked_up_at, d.delivered_at,
-                       d.not_received_reported_at, (%s) AS can_report, (d.not_received_reported_at IS NULL AND %s) AS resolved
+                       d.not_received_reported_at, (%s) AS can_report, (d.not_received_reported_at IS NULL AND %s) AS resolved, d.delivery_id
                   FROM delivery d LEFT JOIN common_code c ON c.code_id = d.carrier_code
                  WHERE d.order_id = ? AND d.picked_up_at IS NOT NULL ORDER BY d.delivery_id""".formatted(CAN_REPORT_NOT_RECEIVED, REPORTED_ONCE))
                 .param(orderId)
                 .query((rs, i) -> new Tracking(rs.getString(1), rs.getString(2), rs.getString(3).substring("DELIVERY_STATUS.".length()),
                         rs.getTimestamp(4).toLocalDateTime(), rs.getTimestamp(5) == null ? null : rs.getTimestamp(5).toLocalDateTime(),
                         trackingUrl == null || trackingUrl.isBlank() ? null : trackingUrl.replace("{trackingNo}", rs.getString(2).replace("-", "")),
-                        rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toLocalDateTime(), rs.getBoolean(7), rs.getBoolean(8)))
+                        rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toLocalDateTime(), rs.getBoolean(7), rs.getBoolean(8),
+                        trackSteps(rs.getLong(9))))
                 .list();
         List<RefundInfo> refunds = jdbc.sql("""
                 SELECT refund_no, refund_total_amount, status, completed_at FROM refund WHERE order_id = ? ORDER BY refund_id""")

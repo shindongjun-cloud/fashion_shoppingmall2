@@ -146,6 +146,10 @@ export type Tracking = {
   notReceivedReportedAt: string | null   // "못 받았어요" 신고 시각
   canReportNotReceived: boolean          // 집하 뒤 ~ 구매 확정 전, 이 배송에 신고한 적 없음 (배송마다 한 번)
   notReceivedResolved: boolean           // 신고했고 고객센터가 처리함
+  steps: { status: string; at: string }[] // 배송 단계 (집하 완료 → 이동 중 → 배송 출발 → 배송 완료), 택배사가 알려 준 시각
+}
+export const TRACK_STEP_LABEL: Record<string, string> = {
+  PICKED_UP: '집하 완료', IN_TRANSIT: '이동 중', OUT_FOR_DELIVERY: '배송 출발', DELIVERED: '배송 완료',
 }
 export const fetchOrder = (orderNo: string) => getJson<OrderDetail>(`/api/orders/${encodeURIComponent(orderNo)}`)
 export const confirmOrder = (orderNo: string) =>

@@ -40,11 +40,11 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/common-codes", "/api/common-code-groups",
                         "/api/categories", "/api/products", "/api/products/*",
                         "/api/csrf", "/api/terms/signup").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/auth/signup/code", "/api/auth/signup",
+                .requestMatchers(HttpMethod.POST, "/api/auth/signup/code", "/api/auth/signup", "/api/auth/phone/code", "/api/auth/phone/verify",
                         "/api/auth/login", "/api/auth/logout", "/api/auth/find-id", "/api/auth/password-reset/code", "/api/auth/password-reset").permitAll()
                 // 내 계정 관리: 비밀번호·휴대폰·이메일·마케팅 동의·배송지
                 .requestMatchers(HttpMethod.GET, "/api/me/addresses").hasRole("CUSTOMER")
-                .requestMatchers(HttpMethod.POST, "/api/me/password", "/api/me/phone", "/api/me/email/code", "/api/me/email", "/api/me/marketing",
+                .requestMatchers(HttpMethod.POST, "/api/me/password", "/api/me/phone", "/api/me/phone/code", "/api/me/email/code", "/api/me/email", "/api/me/marketing",
                         "/api/me/addresses/*", "/api/me/addresses/*/delete", "/api/me/addresses/*/default").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.GET, "/api/me").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.GET, "/api/me/withdrawal").hasRole("CUSTOMER")

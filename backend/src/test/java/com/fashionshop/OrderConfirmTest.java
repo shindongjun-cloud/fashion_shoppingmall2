@@ -54,13 +54,13 @@ class OrderConfirmTest extends AdminOrderTestBase {
 
     @Test
     void 시나리오1_주문서_약관과_배송_완료_알림으로_확정_예정일을_미리_알린다() throws Exception {
-        // 단계 1: 주문서의 구매 조건은 1.1 (자동 구매 확정 안내 포함)
+        // 단계 1: 주문서의 구매 조건은 1.2 (자동 구매 확정 안내 + 반송비 안내 포함)
         Member m = member();
         String checkout = m.b().get("/api/checkout").body();
-        assertThat(checkout).contains("자동으로 구매 확정");
+        assertThat(checkout).contains("자동으로 구매 확정").contains("편도 배송비");
         assertThat(jdbc.queryForObject("""
                 SELECT terms_version FROM terms WHERE terms_type = 'TERMS_TYPE.PURCHASE' AND status = 'TERMS_STATUS.FINAL' AND start_at <= NOW(3)
-                 ORDER BY start_at DESC LIMIT 1""", String.class)).isEqualTo("1.1");
+                 ORDER BY start_at DESC LIMIT 1""", String.class)).isEqualTo("1.2");
 
         // 단계 2: 배송 완료 → 알림 1건: 배송 완료, 이메일, 가린 주소, 기준일 = 확정 예정일, 발송 완료
         String no = deliveredOrder(2);

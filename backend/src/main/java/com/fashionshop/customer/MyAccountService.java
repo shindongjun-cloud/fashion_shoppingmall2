@@ -74,9 +74,16 @@ public class MyAccountService {
 
     @Transactional
     public void changePhone(long memberId, String phone) {
+        changePhone(memberId, phone, () -> { });
+    }
+
+    /** 휴대폰 변경. verified = 휴대폰 인증 사용(같은 거래 안, 실패하면 변경도 취소) */
+    @Transactional
+    public void changePhone(long memberId, String phone, Runnable verified) {
         requireActive(memberId);
         String digits = phone == null ? "" : phone.replaceAll("[^0-9]", "");
         if (!PHONE.matcher(digits).matches()) throw new BusinessRuleException("휴대폰 번호 형식이 아니에요 (예: 010-1234-5678)");
+        verified.run();
         String by = "CUSTOMER:" + memberId;
         jdbc.sql("UPDATE customer_privacy SET phone_encrypted = ?, phone_hash = ?, phone_masked = ?, updated_by = ? WHERE customer_id = ?")
                 .params(crypto.encrypt(CustomerAccountService.formatPhone(digits)), crypto.hash(digits), CustomerAccountService.maskPhone(digits), by, memberId)

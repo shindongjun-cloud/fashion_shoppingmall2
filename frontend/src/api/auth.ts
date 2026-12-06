@@ -69,6 +69,13 @@ export async function fetchSignupTerms(signal?: AbortSignal): Promise<Terms[]> {
 export const sendSignupCode = (email: string) =>
   postJson<{ verificationId: number; expiresInSeconds: number; demoCode?: string }>('/api/auth/signup/code', { email })
 
+/** 휴대폰 인증번호 (데모: 가짜 문자 → Mailpit 메일함에서도 볼 수 있어요). change = 로그인한 회원의 휴대폰 변경 */
+export type PhoneCodeSent = { verificationId: number; expiresInSeconds: number; demoCode?: string }
+export const sendPhoneCode = (phone: string, change = false) =>
+  postJson<PhoneCodeSent>(change ? '/api/me/phone/code' : '/api/auth/phone/code', { phone })
+export const verifyPhone = (verificationId: number, phone: string, code: string) =>
+  postJson<{ verified: boolean }>('/api/auth/phone/verify', { verificationId, phone, code })
+
 export type SignupInput = {
   verificationId: number
   code: string
@@ -82,6 +89,7 @@ export type SignupInput = {
   agreePrivacy: boolean
   agreePurchase: boolean
   agreeMarketing: boolean
+  phoneVerificationId: number | null
 }
 
 export const signup = (input: SignupInput) => postJson<Me>('/api/auth/signup', input)

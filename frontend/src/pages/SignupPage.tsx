@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router'
 import { ApiError, fetchSignupTerms, sendSignupCode, signup, type Terms } from '../api/auth'
+import PhoneVerify from '../components/PhoneVerify'
 import { useAuth } from '../auth/AuthContext'
 
 type Field = 'email' | 'code' | 'name' | 'birthDate' | 'phone' | 'loginId' | 'password' | 'password2' | 'agree'
@@ -38,6 +39,7 @@ export default function SignupPage() {
   const [agree, setAgree] = useState<Record<string, boolean>>({})
   const [openTerms, setOpenTerms] = useState<string | null>(null)
   const [verificationId, setVerificationId] = useState<number | null>(null)
+  const [phoneVerificationId, setPhoneVerificationId] = useState<number | null>(null)
   const [codeInfo, setCodeInfo] = useState<string | null>(null)
   const [errors, setErrors] = useState<Errors>({})
   const [general, setGeneral] = useState<string[]>([])
@@ -102,6 +104,7 @@ export default function SignupPage() {
     if (!f.birthDate) err.birthDate = '생년월일을 골라 주세요'
     else if (age(f.birthDate) < 19) err.birthDate = '만 19세 이상만 가입할 수 있어요'
     if (!/^01[016789]\d{7,8}$/.test(f.phone.replace(/\D/g, ''))) err.phone = '휴대폰 번호를 확인해 주세요 (예: 010-1234-5678)'
+    else if (phoneVerificationId == null) err.phone = '휴대폰 인증번호를 받아 확인해 주세요'
     if (!LOGIN_ID.test(f.loginId)) err.loginId = '영문 소문자로 시작하는 영문 소문자·숫자 4~16자예요'
     if (!PASSWORD.test(f.password)) err.password = '영문과 숫자를 섞어 8~20자로 적어 주세요'
     if (f.password !== f.password2) err.password2 = '비밀번호가 서로 달라요'
@@ -116,6 +119,7 @@ export default function SignupPage() {
         verificationId: verificationId!, code: f.code.trim(), email: f.email.trim(), name: f.name.trim(),
         birthDate: f.birthDate, phone: f.phone, loginId: f.loginId, password: f.password,
         agreeService: !!agree.SERVICE, agreePrivacy: !!agree.PRIVACY, agreePurchase: !!agree.PURCHASE, agreeMarketing: !!agree.MARKETING,
+        phoneVerificationId,
       })
       setJustSignedUp(true)
       setMe(result)
@@ -163,11 +167,9 @@ export default function SignupPage() {
         <input type="date" value={f.birthDate} onChange={set('birthDate')} autoComplete="bday" />
         {fieldError('birthDate')}
       </label>
-      <label className="field">
-        <span>휴대폰 번호</span>
-        <input type="tel" value={f.phone} onChange={set('phone')} autoComplete="tel" placeholder="010-1234-5678" />
-        {fieldError('phone')}
-      </label>
+      <PhoneVerify phone={f.phone} onPhone={(v) => { setF((s) => ({ ...s, phone: v })); clearError('phone') }}
+                   verifiedId={phoneVerificationId} onVerified={(id) => { setPhoneVerificationId(id); if (id != null) clearError('phone') }}
+                   error={errors.phone} />
       <label className="field">
         <span>아이디</span>
         <input value={f.loginId} onChange={(e) => { setF((s) => ({ ...s, loginId: e.target.value.toLowerCase() })); clearError('loginId') }} autoComplete="username" maxLength={16} />

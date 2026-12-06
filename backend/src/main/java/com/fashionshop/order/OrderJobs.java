@@ -24,6 +24,7 @@ import com.fashionshop.payment.PaymentService;
  * 3) 결제 만료가 지난 결제 대기 주문: "만료" → 재고 예약이 풀려요(T1). 진행 중·확인 필요 결제가 있으면 건너뛰어요(O-128)
  * 4) 구매 확정 예정 알림: 자동 확정이 24시간 안에 오는 주문에 하루 전 알림(주문·확정일마다 한 번)
  * 5) 자동 구매 확정: 배송 완료 + 7일이 지난 물건. 진행 중 클레임·미수령 신고·처리 필요 "배송 문제" 메모가 있으면 건너뛰어요(O-140)
+ * 7) (Schedule) 택배사 조회: CarrierSync, 데모 가짜 택배사가 켜져 있을 때만
  * 6) 포장 사진 파기: 파기 예정일(출고 + 4개월)이 지난 사진. 분쟁 중인 주문은 미뤄요(IV-80)
  */
 @Service
@@ -145,9 +146,11 @@ public class OrderJobs {
     @ConditionalOnProperty(name = "shop.jobs.enabled", havingValue = "true", matchIfMissing = true)
     static class Schedule {
         private final OrderJobs jobs;
+        private final CarrierSync carrier;
 
-        Schedule(OrderJobs jobs) {
+        Schedule(OrderJobs jobs, CarrierSync carrier) {
             this.jobs = jobs;
+            this.carrier = carrier;
         }
 
         @Scheduled(fixedDelay = 60_000, initialDelay = 30_000)
@@ -157,6 +160,12 @@ public class OrderJobs {
                 if (n > 0) log.info("결제 만료 주문 {}건 정리", n);
             } catch (RuntimeException e) {
                 log.error("주문 정기 작업 실패: {}", e.getMessage());
+            }
+            try {
+                int n = carrier.syncOnce();   // 가짜 택배사(데모): 이동 중 → 배송 출발 → 배송 완료
+                if (n > 0) log.info("택배사 조회로 배송 상태 {}건 반영", n);
+            } catch (RuntimeException e) {
+                log.error("택배사 조회 작업 실패: {}", e.getMessage());
             }
         }
     }

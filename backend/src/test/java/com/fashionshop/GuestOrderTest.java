@@ -17,6 +17,7 @@ import com.fashionshop.order.GuestOrderService;
  * 비회원 주문: 주문서(브라우저 장바구니) → 주문(고객·비회원·개인정보·동의) → 결제(익명 고객 키) → 주문 조회(주문번호 + 조회 비밀번호)
  * → 조회 세션으로 상세·취소·반품, 조회 5번 실패 잠금(30분), 결제 없이 끝난 주문 + 1일 / 모든 물건 끝난 뒤 + 90일 개인정보 파기
  */
+@org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
 class GuestOrderTest extends AdminOrderTestBase {
 
     static final String LOOKUP_PW = "guestLook12";
@@ -83,7 +84,7 @@ class GuestOrderTest extends AdminOrderTestBase {
     }
 
     @Test
-    void 비회원이_주문하고_결제한_뒤_주문번호와_조회_비밀번호로_보고_취소하면_조회_경로로_남는다() throws Exception {
+    void 비회원이_주문하고_결제한_뒤_주문번호와_조회_비밀번호로_보고_취소하면_조회_경로로_남는다(org.springframework.boot.test.system.CapturedOutput output) throws Exception {
         // 주문서: 비회원도 지금 가격·재고·배송비, 약관 2개(구매 조건 + 비회원 개인정보)
         TestBrowser fresh = new TestBrowser(port);
         String checkout = fresh.post("/api/guest/checkout", "{\"items\":" + items(1) + ",\"zipCode\":\"06236\"}").body();
@@ -101,6 +102,10 @@ class GuestOrderTest extends AdminOrderTestBase {
         Map<String, Object> o = jdbc.queryForMap("SELECT * FROM orders WHERE order_no = ?", g.orderNo());
         assertThat(o).containsEntry("orderer_type", "CUSTOMER_TYPE.GUEST").containsEntry("status", "ORDER_STATUS.PAID");
         assertThat(((Number) o.get("final_payment_amount")).longValue()).isEqualTo(58000);
+        // 주문 완료 메일: 주문번호 + 비회원 주문조회 안내 (개발용 발송기는 서버 로그)
+        assertThat(jdbc.queryForObject("SELECT status FROM member_notification WHERE order_id = ? AND template_code = 'ORDER_PAID'", String.class, o.get("order_id")))
+                .isEqualTo("NOTIFICATION_STATUS.SENT");
+        assertThat(output.getOut()).contains("[주문 " + g.orderNo() + "] 주문이 완료됐어요").contains("비회원 주문조회");
         assertThat(((Number) o.get("coupon_discount_amount")).longValue() + ((Number) o.get("point_used_amount")).longValue()).isZero();
         assertThat(jdbc.queryForObject("SELECT customer_type FROM customer WHERE customer_id = ?", String.class, g.guestId())).isEqualTo("CUSTOMER_TYPE.GUEST");
         Map<String, Object> gu = jdbc.queryForMap("SELECT * FROM guest WHERE guest_id = ?", g.guestId());

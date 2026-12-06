@@ -99,16 +99,38 @@ class CustomerAuthTest extends IntegrationTest {
         while (m.find()) code = m.group(1);
         assertThat(code).isNotNull();
 
+        // 휴대폰 인증 (데모: 가짜 문자 → 개발용은 서버 로그): 받기 → 1분 안 재요청 거부 → 틀리면 횟수 → 맞으면 확인됨
+        var phoneSent = b.post("/api/auth/phone/code", "{\"phone\":\"010-0333-4444\"}");
+        assertThat(phoneSent.statusCode()).as(phoneSent.body()).isEqualTo(200);
+        assertThat(phoneSent.body()).doesNotContain("demoCode");
+        long phoneId = Long.parseLong(phoneSent.body().replaceAll(".*\"verificationId\":(\\d+).*", "$1"));
+        assertThat(b.post("/api/auth/phone/code", "{\"phone\":\"010-0333-4444\"}").body()).contains("1분에 한 번");
+        Matcher pm = Pattern.compile("인증번호: (\\d{6})").matcher(output.getOut());
+        String phoneCode = null;
+        while (pm.find()) phoneCode = pm.group(1);
+        assertThat(phoneCode).isNotNull();
+        String wrong = phoneCode.equals("000000") ? "111111" : "000000";
+        assertThat(b.post("/api/auth/phone/verify", "{\"verificationId\":" + phoneId + ",\"phone\":\"01003334444\",\"code\":\"" + wrong + "\"}").body())
+                .contains("맞지 않아요 (1/5)");
+        // 다른 번호로는 같은 인증을 쓸 수 없어요
+        assertThat(b.post("/api/auth/phone/verify", "{\"verificationId\":" + phoneId + ",\"phone\":\"010-0333-5555\",\"code\":\"" + phoneCode + "\"}").body())
+                .contains("찾을 수 없어요");
+        assertThat(b.post("/api/auth/phone/verify", "{\"verificationId\":" + phoneId + ",\"phone\":\"010-0333-4444\",\"code\":\"" + phoneCode + "\"}").statusCode())
+                .isEqualTo(200);
+
         String body = "{\"verificationId\":" + verificationId + ",\"code\":\"" + code + "\",\"email\":\"" + email
                 + "\",\"name\":\"이로그인\",\"birthDate\":\"1994-07-01\",\"phone\":\"010-0333-4444\",\"loginId\":\"" + u
-                + "\",\"password\":\"" + PW + "\",\"agreeService\":true,\"agreePrivacy\":true,\"agreePurchase\":%s,\"agreeMarketing\":false}";
+                + "\",\"password\":\"" + PW + "\",\"agreeService\":true,\"agreePrivacy\":true,\"agreePurchase\":%s,\"agreeMarketing\":false,\"phoneVerificationId\":%s}";
+        // 휴대폰 인증이 없으면 거부
+        assertThat(b.post("/api/auth/signup", body.formatted("true", "null")).body()).contains("휴대폰 인증을 먼저");
         // 필수 약관 하나라도 빠지면 거부
-        var noAgree = b.post("/api/auth/signup", body.formatted("false"));
+        var noAgree = b.post("/api/auth/signup", body.formatted("false", phoneId));
         assertThat(noAgree.statusCode()).isEqualTo(400);
         assertThat(noAgree.body()).contains("C-64");
 
-        var signup = b.post("/api/auth/signup", body.formatted("true"));
-        assertThat(signup.statusCode()).isEqualTo(200);
+        var signup = b.post("/api/auth/signup", body.formatted("true", phoneId));
+        assertThat(signup.statusCode()).as(signup.body()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT status FROM phone_verification WHERE phone_verification_id = ?", String.class, phoneId)).isEqualTo("USED");
         String setCookie = signup.headers().allValues("Set-Cookie").stream().filter(c -> c.startsWith("shop_session=")).findFirst().orElseThrow();
         assertThat(setCookie).contains("HttpOnly").contains("SameSite=Lax").doesNotContain("Max-Age");   // 브라우저를 닫으면 사라지는 쿠키
         String token = b.cookie("shop_session");

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import { useAuth } from '../auth/AuthContext'
-import { abandonOrder, confirmOrder, fetchOrder, guestLogout, REFUND_STATUS_LABEL, reportNotReceived, formatDateTime, ITEM_STATUS_LABEL, ORDER_STATUS_LABEL, type OrderDetail } from '../api/order'
+import { abandonOrder, confirmOrder, fetchOrder, guestLogout, REFUND_STATUS_LABEL, reportNotReceived, formatDateTime, ITEM_STATUS_LABEL, ORDER_STATUS_LABEL, type OrderDetail, TRACK_STEP_LABEL } from '../api/order'
 import { formatPrice } from '../api/product'
 import ClaimSection from './ClaimSection'
 
@@ -114,6 +114,18 @@ export default function OrderDetailPage() {
                   <> · <button type="button" className="link-button" onClick={() => { setReportFor(t.trackingNo); setDetail('') }}>못 받았어요</button></>
                 )}
               </p>
+              <ol className="track-steps" aria-label="배송 단계">
+                {(['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'] as const).map((st) => {
+                  const done = t.steps.find((s) => s.status === st)
+                  return (
+                    <li key={st} className={done ? 'done' : ''}>
+                      <span className="track-dot" />
+                      <span className="track-label">{TRACK_STEP_LABEL[st]}</span>
+                      <span className="track-time">{done ? formatDateTime(done.at) : ''}</span>
+                    </li>
+                  )
+                })}
+              </ol>
               {t.notReceivedResolved && (
                 <p className="hint small">못 받았다고 알려 주신 건은 고객센터에서 확인을 마쳤어요. 다시 문제가 있으면 고객센터로 문의해 주세요.</p>
               )}

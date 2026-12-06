@@ -76,8 +76,12 @@ public class PaymentService {
     private final String merchantCode;
     private final SecureRandom random = new SecureRandom();
 
+    private final com.fashionshop.order.OrderNotifier notifier;
+
     public PaymentService(JdbcClient jdbc, TransactionTemplate tx, DbSession session, TossGateway toss, com.fashionshop.benefit.BenefitService benefits,
+                          com.fashionshop.order.OrderNotifier notifier,
                           @org.springframework.beans.factory.annotation.Value("${shop.toss.merchant-code:tosspayments-test}") String merchantCode) {
+        this.notifier = notifier;
         this.jdbc = jdbc;
         this.tx = tx;
         this.session = session;
@@ -371,6 +375,17 @@ public class PaymentService {
         // O-181: 결제한 SKU는 회원 장바구니에서 빼요
         jdbc.sql("DELETE FROM cart_item WHERE member_id = ? AND sku_id IN (SELECT sku_id FROM order_item WHERE order_id = ?)")
                 .params(customerId, orderId).update();
+        // 주문 완료 메일(비회원은 주문번호·조회 방법 포함): 거래 안에서는 대기로만, 보내기는 거래가 끝난 뒤
+        notifier.paid(orderId, by);
+    }
+
+    /** 대기 중인 주문 알림 보내기 (결제 승인 거래가 끝난 뒤 컨트롤러가 불러요) */
+    public void dispatchNotices(String by) {
+        try {
+            notifier.dispatchPending(by);
+        } catch (RuntimeException e) {
+            log.warn("주문 알림 발송 실패(1분 정기 작업이 다시 보내요): {}", e.getMessage());
+        }
     }
 
     /** 보상 취소: 돈은 빠졌는데 주문을 완료하지 못했을 때 전액 돌려줘요. 실패하면 관리자 확인용으로 남겨요 */

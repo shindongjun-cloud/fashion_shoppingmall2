@@ -37,16 +37,18 @@ public class AuthController {
     private final CustomerAccountService accounts;
     private final CustomerSessionService sessions;
     private final ShopMailer mailer;
+    private final PhoneVerificationService phones;
     private final boolean secureCookie;
     /** 데모에서만 true: 인증 코드를 응답에도 담아 화면에 보여 줘요 (application-demo.yml) */
     private final boolean showCodeOnScreen;
 
-    public AuthController(CustomerAccountService accounts, CustomerSessionService sessions, ShopMailer mailer,
+    public AuthController(CustomerAccountService accounts, CustomerSessionService sessions, ShopMailer mailer, PhoneVerificationService phones,
                           @Value("${shop.cookie.secure:false}") boolean secureCookie,
                           @Value("${shop.mail.show-code-on-screen:false}") boolean showCodeOnScreen) {
         this.accounts = accounts;
         this.sessions = sessions;
         this.mailer = mailer;
+        this.phones = phones;
         this.secureCookie = secureCookie;
         this.showCodeOnScreen = showCodeOnScreen;
     }
@@ -82,7 +84,33 @@ public class AuthController {
 
     public record SignupRequest(long verificationId, String code, String email, String name, LocalDate birthDate, String phone,
                                 String loginId, String password, boolean agreeService, boolean agreePrivacy,
-                                boolean agreePurchase, boolean agreeMarketing) {
+                                boolean agreePurchase, boolean agreeMarketing, Long phoneVerificationId) {
+    }
+
+    public record PhoneCodeRequest(String phone) {
+    }
+
+    /** 가입용 휴대폰 인증번호 보내기 (데모: 가짜 문자). 응답에는 인증ID만, 데모는 번호도 */
+    @PostMapping("/api/auth/phone/code")
+    public Map<String, Object> sendPhoneCode(@RequestBody PhoneCodeRequest req, HttpServletRequest http) {
+        var sent = phones.send(req.phone(), "SIGNUP", null, CustomerSessionService.maskIp(http.getRemoteAddr()));
+        return phoneSent(sent, showCodeOnScreen);
+    }
+
+    static Map<String, Object> phoneSent(PhoneVerificationService.Sent sent, boolean showCode) {
+        return showCode
+                ? Map.of("verificationId", sent.verificationId(), "expiresInSeconds", PhoneVerificationService.CODE_MINUTES * 60, "demoCode", sent.code())
+                : Map.of("verificationId", sent.verificationId(), "expiresInSeconds", PhoneVerificationService.CODE_MINUTES * 60);
+    }
+
+    public record PhoneVerifyRequest(long verificationId, String phone, String code) {
+    }
+
+    /** 휴대폰 인증번호 확인 (가입·변경 공통). 맞으면 30분 안에 가입·변경에 써요 */
+    @PostMapping("/api/auth/phone/verify")
+    public Map<String, Object> verifyPhone(@RequestBody PhoneVerifyRequest req) {
+        phones.verify(req.verificationId(), req.phone(), req.code());
+        return Map.of("verified", true);
     }
 
     /** 가입 + 바로 로그인 */
@@ -94,10 +122,12 @@ public class AuthController {
         }
         if (req.birthDate() == null) problems.add("생년월일을 적어 주세요");
         if (!problems.isEmpty()) throw new BusinessRuleException(problems);
+        phones.requireVerified(req.phoneVerificationId(), req.phone(), "SIGNUP");   // 휴대폰 인증 (데모: 가짜 문자)
         String ip = CustomerSessionService.maskIp(http.getRemoteAddr());
         long memberId = accounts.completeSignup(req.verificationId(), req.code(), new SignupForm(
                 req.email(), req.name(), req.birthDate(), req.phone(), LoginType.OWN, req.loginId(), req.password(), null,
                 req.agreeMarketing(), ip)).memberId();
+        phones.use(req.phoneVerificationId(), req.phone(), "SIGNUP", memberId);
         return withSession(sessions.loginAfterSignup(memberId, ip));
     }
 

@@ -26,14 +26,16 @@ public class MyAccountController {
     private final CustomerAccountService accounts;
     private final CustomerSessionService sessions;
     private final ShopMailer mailer;
+    private final PhoneVerificationService phones;
     private final boolean showCodeOnScreen;
 
     public MyAccountController(MyAccountService my, CustomerAccountService accounts, CustomerSessionService sessions, ShopMailer mailer,
-                               @Value("${shop.mail.show-code-on-screen:false}") boolean showCodeOnScreen) {
+                               PhoneVerificationService phones, @Value("${shop.mail.show-code-on-screen:false}") boolean showCodeOnScreen) {
         this.my = my;
         this.accounts = accounts;
         this.sessions = sessions;
         this.mailer = mailer;
+        this.phones = phones;
         this.showCodeOnScreen = showCodeOnScreen;
     }
 
@@ -45,12 +47,21 @@ public class MyAccountController {
         my.changePassword(me.memberId(), me.sessionId(), f.current(), f.next());
     }
 
-    public record PhoneForm(String phone) {
+    public record PhoneForm(String phone, Long verificationId) {
     }
 
+    /** 휴대폰 변경용 인증번호 보내기 (새 번호로, 데모: 가짜 문자) */
+    @PostMapping("/api/me/phone/code")
+    public java.util.Map<String, Object> phoneCode(@AuthenticationPrincipal CustomerPrincipal me, @RequestBody PhoneForm f,
+                                                  jakarta.servlet.http.HttpServletRequest http) {
+        return AuthController.phoneSent(phones.send(f.phone(), "CHANGE_PHONE", me.memberId(), CustomerSessionService.maskIp(http.getRemoteAddr())),
+                showCodeOnScreen);
+    }
+
+    /** 휴대폰 변경: 새 번호로 받은 인증번호를 먼저 확인해야 해요 (/api/auth/phone/verify) */
     @PostMapping("/api/me/phone")
     public CustomerSessionService.Me changePhone(@AuthenticationPrincipal CustomerPrincipal me, @RequestBody PhoneForm f) {
-        my.changePhone(me.memberId(), f.phone());
+        my.changePhone(me.memberId(), f.phone(), () -> phones.use(f.verificationId(), f.phone(), "CHANGE_PHONE", me.memberId()));
         return sessions.me(me.memberId());
     }
 

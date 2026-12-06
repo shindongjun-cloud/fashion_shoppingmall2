@@ -508,6 +508,43 @@ public class AdminShippingService {
                        delivered_place_type = ?, updated_by = ?
                  WHERE delivery_id = ?""")
                 .params(place == null ? null : "DELIVERED_PLACE_TYPE." + place, by, d.get("delivery_id")).update();
+        afterDelivered(d, orderId, by);
+    }
+
+    static final List<String> MOVING = List.of("DELIVERY_STATUS.PICKED_UP", "DELIVERY_STATUS.IN_TRANSIT", "DELIVERY_STATUS.OUT_FOR_DELIVERY");
+
+    /**
+     * 택배사 조회로 바뀐 상태 반영 (CarrierSync, 호출한 쪽 거래 안). 이력 근거 = 업체 조회, 시각 = 택배사가 알려 준 시각.
+     * 앞으로만 가요(집하 완료 → 이동 중 → 배송 출발 → 배송 완료). 배송 완료면 관리자 처리와 같은 뒷일(알림·교환 완료 등)을 해요.
+     * 돌려준 값 = 바꿨는지 (그사이 관리자가 바꿨거나 미수령 신고가 있으면 false)
+     */
+    boolean applyCarrierStatus(long deliveryId, String nextStatus, LocalDateTime at, String place) {
+        String by = "SYSTEM:CARRIER";
+        Long orderId = jdbc.sql("SELECT order_id FROM delivery WHERE delivery_id = ?").param(deliveryId).query(Long.class).single();
+        jdbc.sql("SELECT order_id FROM orders WHERE order_id = ? FOR UPDATE").param(orderId).query(Long.class).single();
+        var d = jdbc.sql("SELECT delivery_id, status, delivery_type, not_received_reported_at FROM delivery WHERE delivery_id = ? FOR UPDATE")
+                .param(deliveryId).query().singleRow();
+        String status = (String) d.get("status");
+        if (!MOVING.contains(status) || d.get("not_received_reported_at") != null) return false;
+        if (MOVING.indexOf(status) >= (nextStatus.equals("DELIVERY_STATUS.DELIVERED") ? MOVING.size() : MOVING.indexOf(nextStatus))) return false;
+        session.set(DbSession.DELIVERY_SOURCE_TYPE, "CARRIER_QUERY");
+        session.set(DbSession.DELIVERY_CHANGED_AT, at);
+        session.set(DbSession.DELIVERY_REASON, "택배사 조회: " + DELIVERY_STATUS_LABEL.get(nextStatus));
+        if (!nextStatus.equals("DELIVERY_STATUS.DELIVERED")) {
+            jdbc.sql("UPDATE delivery SET status = ?, updated_by = ? WHERE delivery_id = ?").params(nextStatus, by, deliveryId).update();
+            return true;
+        }
+        jdbc.sql("""
+                UPDATE delivery SET status = 'DELIVERY_STATUS.DELIVERED', delivered_at = ?, delivered_evidence_type = 'DELIVERY_SOURCE_TYPE.CARRIER_QUERY',
+                       delivered_place_type = ?, updated_by = ?
+                 WHERE delivery_id = ?""")
+                .params(at, place == null ? null : "DELIVERED_PLACE_TYPE." + place, by, deliveryId).update();
+        afterDelivered(d, orderId, by);
+        return true;
+    }
+
+    /** 배송 완료 뒤 할 일: 교환·반송은 클레임 쪽으로, 일반·재발송은 "자동 구매 확정 예정" 알림 */
+    private void afterDelivered(Map<String, Object> d, long orderId, String by) {
         String type = (String) d.get("delivery_type");
         if (!type.equals("DELIVERY_TYPE.NORMAL") && !type.equals("DELIVERY_TYPE.RESEND")) {
             returns.onDelivered(((Number) d.get("delivery_id")).longValue(), type, by);   // 교환 완료 / 반송 완료

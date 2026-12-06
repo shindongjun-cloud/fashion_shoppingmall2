@@ -7,7 +7,7 @@ import type { NewAddress } from './order'
 export type CodeSent = { verificationId: number | null; expiresInSeconds: number; demoCode?: string }
 
 export const changePassword = (current: string, next: string) => postJson<void>('/api/me/password', { current, next })
-export const changePhone = (phone: string) => postJson<Me>('/api/me/phone', { phone })
+export const changePhone = (phone: string, verificationId: number) => postJson<Me>('/api/me/phone', { phone, verificationId })
 export const sendEmailChangeCode = (email: string) => postJson<CodeSent>('/api/me/email/code', { email })
 export const changeEmail = (email: string, verificationId: number, code: string) => postJson<Me>('/api/me/email', { email, verificationId, code })
 export const setMarketing = (agree: boolean) => postJson<Me>('/api/me/marketing', { agree })
