@@ -137,6 +137,11 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/admin/agents").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/agents", "/api/admin/agents/*/approve", "/api/admin/agents/*/keys", "/api/admin/agents/*/keys/revoke",
                         "/api/admin/agents/*/level", "/api/admin/agents/*/status").hasRole("ADMIN")
+                // AI 에이전트 체험 (데모 전용, 꺼져 있으면 DemoAgentPlayground가 404)
+                .requestMatchers(HttpMethod.GET, "/api/demo/agent/status", "/api/demo/agent/products", "/api/demo/agent/products/*",
+                        "/api/demo/agent/cart").hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.POST, "/api/demo/agent/receive", "/api/demo/agent/token", "/api/demo/agent/cart/add",
+                        "/api/demo/agent/cart/remove", "/api/demo/agent/reset").hasRole("CUSTOMER")
                 .requestMatchers("/error").permitAll()   // 404 같은 오류 응답이 403으로 바뀌지 않게
                 .anyRequest().denyAll())
             .csrf(c -> c.spa().ignoringRequestMatchers("/api/agent/**"))   // 에이전트 API는 브라우저가 아니라 서버가 키로 불러요

@@ -5,6 +5,7 @@ import './index.css'
 import Layout from './Layout'
 import FindAccountPage from './pages/FindAccountPage'
 import AgentConnectPage from './pages/AgentConnectPage'
+import AgentDemoPage from './pages/AgentDemoPage'
 import AdminAgentsPage from './admin/AdminAgentsPage'
 import HomePage from './pages/HomePage'
 import ProductListPage from './pages/ProductListPage'
@@ -70,6 +71,7 @@ const router = createBrowserRouter([
       { path: '/find-id', element: <FindAccountPage key="id" mode="id" /> },
       { path: '/password-reset', element: <FindAccountPage key="pw" mode="password" /> },
       { path: '/agent/connect', element: <AgentConnectPage /> },   // AI 에이전트 연결 동의
+      { path: '/agent/demo', element: <AgentDemoPage /> },         // AI 에이전트 체험 (데모 전용)
       { path: '/dev/codes', element: <CodeViewerPage /> },   // 개발용: 공통 코드 확인
       { path: '*', element: <NotFoundPage /> },
     ],

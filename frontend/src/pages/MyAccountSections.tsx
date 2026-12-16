@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 import PhoneVerify from '../components/PhoneVerify'
+import { fetchDemoStatus } from '../api/agentDemo'
 import { useAuth } from '../auth/AuthContext'
 import { ApiError } from '../api/auth'
 import type { NewAddress } from '../api/order'
@@ -137,12 +139,14 @@ export function AddressBox() {
 // 연결한 AI 에이전트: 맡긴 단계·기간, 철회
 export function AgentGrantsBox() {
   const [list, setList] = useState<MyGrant[] | null>(null)
+  const [demo, setDemo] = useState(false)
   const { busy, msg, run } = useRunner()
   useEffect(() => { fetchMyAgents().then(setList, () => setList([])) }, [])
+  useEffect(() => { fetchDemoStatus().then(() => setDemo(true), () => setDemo(false)) }, [])   // 데모 모드에서만 체험 링크
   if (!list) return null
   return (
     <section className="my-agents">
-      <h2>연결한 AI 에이전트</h2>
+      <h2>연결한 AI 에이전트 {demo && <Link to="/agent/demo" className="small-link">AI 에이전트 체험하기 →</Link>}</h2>
       {msg && <p className={msg.ok ? 'welcome' : 'form-error'}>{msg.text}</p>}
       {list.length === 0 ? <p className="hint">연결한 에이전트가 없어요. 에이전트 서비스에서 "쇼핑몰 연결"을 누르면 여기서 동의해요.</p> : (
         <table className="info"><tbody>

@@ -12,6 +12,10 @@ shop:
     fake-step-minutes: 2
     # 송장번호가 가짜라 실제 택배사 조회 링크는 숨기고, 주문 상세에 배송 단계를 보여 줘요
     tracking-url: ""
+  demo:
+    # AI 에이전트 체험 화면(/agent/demo): 서버 안의 가짜 에이전트가 공개 에이전트 API를 진짜로 불러요. 운영에서는 끔(기본 false)
+    agent-playground:
+      enabled: true
 spring:
   mail:
     host: localhost
