@@ -80,6 +80,19 @@ Claude는 `CLAUDE.md`(자동으로 읽힘) → 이 파일 순서로 읽어요.
 
 ## 다음 할 일 (순서대로)
 
+0. **[2026-12-17 학원에서 시작] 비어 있는 테이블 정리** — 사용자가 "안 쓰는 테이블이 너무 많다"고 함. 2026-12-16 집에서 마이그레이션 테이블 95개를 `backend/src/main/java`와 대조한 결과:
+   - **코드엔 안 보이지만 트리거가 채우는 4개 (문제 없음, 테스트로 확인)**: `order_status_history`, `payment_status_history`, `member_agent_grant_history`, `audit_log`. 이 기록을 보여 주는 관리자 화면은 아직 없음
+   - **진짜 비어 있는 7개**:
+
+     | 테이블 | 비어 있는 이유 | 추천 (사용자 결정 전) |
+     |---|---|---|
+     | `promotion`, `promotion_product` (할인 행사, V8) | 쿠폰·적립금만 만들고 할인 행사는 안 만듦. `order_item.promotion_id` 칸은 이미 있음 | **구현** (눈에 보이는 기능) |
+     | `purchase_order`, `purchase_order_item` (발주, V7) | 입고를 발주 없이 바로 넣게 만듦. `receipt`·`receipt_item`이 발주를 가리키는 FK는 있음 | **구현** (발주 → 입고 → 재고 흐름 완성) |
+     | `admin_permission`, `admin_role_permission` (세부 권한, V11) | 권한을 테이블 대신 역할 이름(SUPER 등)으로 코드에서 판단 | 일단 그대로 두고 "역할 이름으로 대신함" 문서화 (바꾸려면 권한 검사 전체 수정) |
+     | `pg_webhook_event` (토스 알림 기록, V5) | 토스가 공개 https 주소로 알림을 보내야 채워짐 | 그대로 두고 "배포 후 연결" (배포·ngrok 필요) |
+
+   - **할 것**: 위 추천을 사용자에게 보여 주고 무엇을 할지 고르게 하기 → 고른 것은 평소처럼 **시나리오·데이터 넣어 보기**부터 같이 정한 뒤 구현. 설계 원본은 `docs/design/07-benefit/`(할인 행사), `docs/design/06-inventory/`(발주), `docs/design/reduced/`(축소본) 참고
+   - 대조 방법(다시 돌릴 때): 마이그레이션의 `CREATE TABLE` 이름을 모아 `backend/src/main/java`에서 이름이 안 나오는 것 → 그중 `V14__triggers.sql`에서 `INSERT INTO`가 있는 건 트리거가 채우는 것
 1. **사용자가 화면을 눌러 보고 고칠 곳 알려 주기** → 고치기. 요청하면 기능별로 문제·수정·코드 설명
 2. **커밋·push** (사용자가 말할 때, origin2 main)
 3. 환불 기한: 지금 규칙(취소일·반품 도착일 + 3영업일) 유지로 확정(2026-12-06). 나머지 정책도 결정·반영함
