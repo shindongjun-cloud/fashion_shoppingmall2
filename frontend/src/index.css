@@ -893,3 +893,11 @@ table.info th, table.info td { padding: 10px 12px; border: 1px solid #eee; }
 .track-steps li.done .track-dot { border-color: #3a2f28; background: #3a2f28; }
 .track-label { font-weight: 600; }
 .track-time { min-height: 1em; font-size: 11px; color: #8a8178; }
+
+/* 할인 행사 가격 (2026-12-17): 할인율 빨강 · 판매가 굵게 · 정가 취소선 회색 */
+.sale-rate { color: #e0301e; font-weight: 700; }
+.list-price { color: #999; font-size: 0.85em; font-weight: 400; }
+.tile-price .sale-rate + * { font-weight: 700; }
+.pd-promo { margin: -14px 0 22px; font-size: 0.82rem; color: #e0301e; }
+.pd-promo span { color: #888; }
+.cart-promo { color: #e0301e; }

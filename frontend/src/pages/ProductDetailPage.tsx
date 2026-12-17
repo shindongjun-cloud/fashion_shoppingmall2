@@ -108,7 +108,15 @@ export default function ProductDetailPage() {
         <div className="pd-buy">
           <p className="pd-brand">SLOW ARCHIVE</p>
           <h1>{product.productName}</h1>
-          <p className="pd-price">{formatPrice(product.price)}</p>
+          {product.promotion && product.listPrice > product.price ? <>
+            <p className="pd-price">
+              <span className="sale-rate">{product.promotion.rate}%</span> {formatPrice(product.price)} <s className="list-price">{formatPrice(product.listPrice)}</s>
+            </p>
+            <p className="pd-promo">
+              <b>{product.promotion.name}</b>{product.promotion.text && ` · ${product.promotion.text}`}
+              <span> · {product.promotion.endAt.slice(5, 10).replace('-', '/')} {product.promotion.endAt.slice(11, 16)}까지</span>
+            </p>
+          </> : <p className="pd-price">{formatPrice(product.price)}</p>}
           {product.description && <p className="pd-desc">{product.description.split('\n')[0]}</p>}
 
           <div className="pd-opt">

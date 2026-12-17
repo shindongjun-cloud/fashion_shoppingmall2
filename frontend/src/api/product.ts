@@ -1,6 +1,8 @@
 // 백엔드 상품 조회 API (backend/.../product/catalog/ProductController.java)
 export type CategoryNode = { code: string; name: string; children: CategoryNode[] }
 export type ColorChip = { code: string; name: string; hex: string }
+/** 지금 적용되는 할인 행사 (없으면 null). rate = 정가 대비 할인율(%) */
+export type Promo = { name: string; text: string | null; rate: number; endAt: string }
 
 export type ProductCard = {
   productCode: string
@@ -14,6 +16,8 @@ export type ProductCard = {
   colors: ColorChip[]
   soldOut: boolean
   saleStartAt: string
+  listPrice: number          // 정가. price(판매가)와 다르면 할인 중
+  promotion: Promo | null
 }
 
 export type Page<T> = { items: T[]; page: number; pageSize: number; total: number; totalPages: number }
@@ -41,6 +45,8 @@ export type ProductDetail = {
   measurements: { sizes: string[]; rows: { item: string; values: (number | null)[] }[] }
   notices: { name: string; value: string }[]
   soldOut: boolean
+  listPrice: number
+  promotion: Promo | null
 }
 
 export type Sort = 'new' | 'priceAsc' | 'priceDesc'

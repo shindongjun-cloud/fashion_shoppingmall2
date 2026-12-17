@@ -21,6 +21,8 @@ export type CartLine = {
   message: string | null
   lineTotal: number
   agentName?: string | null   // AI 에이전트가 담았고 아직 그 에이전트가 관리하는 줄
+  listPrice?: number | null   // 정가 (price는 할인 행사를 뺀 판매가)
+  promotionName?: string | null
 }
 
 export type CartView = { lines: CartLine[]; selectedCount: number; selectedTotal: number; totalQuantity: number }

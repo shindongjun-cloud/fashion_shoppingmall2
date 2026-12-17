@@ -32,14 +32,18 @@ public class CartService {
 
     public enum LineState { OK, SOLD_OUT, LOW_STOCK, OVER_LIMIT, UNAVAILABLE }
 
-    /** 장바구니 한 줄 (화면용). price·available은 판매가 끝났으면 null. lineTotal = 가격 × 수량 (판매 끝났으면 0) */
+    /**
+     * 장바구니 한 줄 (화면용). price(판매가 = 정가 − 할인 행사)·available은 판매가 끝났으면 null. lineTotal = 판매가 × 수량 (판매 끝났으면 0).
+     * listPrice = 정가, promotionName = 지금 적용되는 할인 행사 이름(없으면 null)
+     */
     public record CartLine(String skuCode, String productCode, String productName, String colorCode, String colorName,
                            String sizeName, String imageUrl, Long price, int quantity, boolean selected, Integer available,
-                           int maxOrderQuantity, LineState state, String message, long lineTotal, String agentName) {
+                           int maxOrderQuantity, LineState state, String message, long lineTotal, String agentName,
+                           Long listPrice, String promotionName) {
         /** 에이전트가 담았고 아직 그 에이전트가 관리하는 줄이면 에이전트 서비스 이름 ("○○ 에이전트가 담음") */
         CartLine withAgent(String name) {
             return new CartLine(skuCode, productCode, productName, colorCode, colorName, sizeName, imageUrl, price, quantity, selected, available,
-                    maxOrderQuantity, state, message, lineTotal, name);
+                    maxOrderQuantity, state, message, lineTotal, name, listPrice, promotionName);
         }
     }
 
@@ -76,7 +80,7 @@ public class CartService {
                  WHERE c.member_id = ? ORDER BY c.last_added_at DESC, k.sku_code""")
                 .param(memberId)
                 .query((rs, i) -> new Item(rs.getString(1), rs.getInt(2), rs.getBoolean(3))).list();
-        CartView v = describe(items);
+        CartView v = describe(items, true);
         Map<String, String> agentNames = new HashMap<>();
         jdbc.sql("""
                 SELECT k.sku_code, ac.service_name FROM cart_item c JOIN sku k ON k.sku_id = c.sku_id
@@ -90,12 +94,12 @@ public class CartService {
     /** 비회원: 브라우저에 있는 목록을 지금 가격·재고로 보여 줘요 (저장은 안 해요). 없는 SKU 코드는 빠져요 */
     @Transactional(readOnly = true)
     public CartView preview(List<Item> items) {
-        if (items == null) return describe(List.of());
+        if (items == null) return describe(List.of(), false);
         if (items.size() > MAX_KINDS) throw new BusinessRuleException("장바구니에는 " + MAX_KINDS + "종까지 담을 수 있어요");
         return describe(items.stream()
                 .filter(i -> i.skuCode() != null)
                 .map(i -> new Item(i.skuCode(), Math.clamp(i.quantity(), 1, MAX_QUANTITY), i.selected() == null || i.selected()))
-                .toList());
+                .toList(), false);
     }
 
     // ---------------------------------------------------------------- 바꾸기 (회원)
@@ -249,28 +253,30 @@ public class CartService {
                 .orElseThrow(() -> new BusinessRuleException("장바구니에 없는 상품이에요. 새로고침해 주세요"));
     }
 
-    /** SKU 코드 목록 → 화면용 줄 (지금 가격·재고·판매 여부) */
-    private CartView describe(List<Item> items) {
+    /** SKU 코드 목록 → 화면용 줄 (지금 가격·재고·판매 여부). member = 회원이면 "회원만" 할인 행사도 */
+    private CartView describe(List<Item> items, boolean member) {
         if (items.isEmpty()) return new CartView(List.of(), 0, 0, 0);
         record Info(String skuCode, String productCode, String productName, long productId, String colorCode, String colorName,
-                    String sizeName, String imageUrl, Long price, Integer available, int maxQty) {}
+                    String sizeName, String imageUrl, Long price, Integer available, int maxQty, Long listPrice, String promoName) {}
         Map<String, Info> infos = new HashMap<>();
         jdbc.sql("WITH " + ProductCatalogService.sellableSkuSql() + """
                 SELECT k.sku_code, p.product_code, p.product_name, p.product_id, co.color_code, co.color_name, sz.size_name,
                        (SELECT m.media_url FROM product_media m WHERE m.product_color_id = k.product_color_id
                          ORDER BY m.display_order LIMIT 1) AS image_url,
-                       IF(s.sku_id IS NULL, NULL, %s) AS price, s.available, p.max_order_quantity
+                       IF(s.sku_id IS NULL, NULL, lp.list_price - COALESCE(promo.discount, 0)) AS price, s.available, p.max_order_quantity,
+                       IF(s.sku_id IS NULL, NULL, lp.list_price) AS list_price, IF(s.sku_id IS NULL, NULL, promo.promotion_name) AS promo_name
                   FROM sku k
                   JOIN product p        ON p.product_id = k.product_id
                   JOIN product_color pc ON pc.product_color_id = k.product_color_id
                   JOIN color co         ON co.color_id = pc.color_id
                   JOIN size sz          ON sz.size_id = k.size_id
                   LEFT JOIN sellable_sku s ON s.sku_id = k.sku_id
-                 WHERE k.sku_code IN (:codes)""".formatted(ProductCatalogService.currentPriceSql()))
+                  %s
+                 WHERE k.sku_code IN (:codes)""".formatted(ProductCatalogService.priceJoins(member)))
                 .param("codes", items.stream().map(Item::skuCode).distinct().toList())
                 .query((rs, i) -> new Info(rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4), rs.getString(5),
                         rs.getString(6), rs.getString(7), rs.getString(8), (Long) rs.getObject(9, Long.class),
-                        (Integer) rs.getObject(10, Integer.class), rs.getInt(11)))
+                        (Integer) rs.getObject(10, Integer.class), rs.getInt(11), (Long) rs.getObject(12, Long.class), rs.getString(13)))
                 .list().forEach(info -> infos.put(info.skuCode(), info));
 
         // 1회 최대 구매 수량은 같은 상품의 다른 컬러·사이즈를 합쳐서 봐요
@@ -303,7 +309,7 @@ public class CartService {
             }
             lines.add(new CartLine(f.skuCode(), f.productCode(), f.productName(), f.colorCode(), f.colorName(), f.sizeName(),
                     f.imageUrl(), f.price(), it.quantity(), it.selected() == null || it.selected(), f.available(), f.maxQty(),
-                    state, message, f.price() == null ? 0 : f.price() * it.quantity(), null));
+                    state, message, f.price() == null ? 0 : f.price() * it.quantity(), null, f.listPrice(), f.promoName()));
         }
         int selectedCount = 0;
         long total = 0;

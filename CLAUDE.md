@@ -16,7 +16,7 @@ Claude Code가 이 저장소에서 일할 때 세션마다 자동으로 읽는 �
 | 항목 | 값 |
 | --- | --- |
 | 원격 | `origin2` = github.com/shindongjun-cloud/fashion_shoppingmall2, 브랜치 `main` (`origin`은 옛 저장소, 쓰지 않음) |
-| 백엔드 | `backend/` Spring Boot 4.2, JdbcClient, Flyway(V1~V36), MySQL 8.4 |
+| 백엔드 | `backend/` Spring Boot 4.2, JdbcClient, Flyway(V1~V37), MySQL 8.4 |
 | 프론트 | `frontend/` React + Vite (5173) |
 | 옛 파일 | 맨 위의 `package.json`·`prisma/`·`src/`(Next.js)는 옛 버전이라 쓰지 않아요 |
 | 사진 | `scripts/photo-import.cjs`, `scripts/photo-colors.cjs`·`photo-colors.json` (사진별 컬러) |
@@ -36,7 +36,7 @@ cd frontend && npm run dev  # http://localhost:5173
 
 | 대상 | 명령 |
 | --- | --- |
-| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-06 기준 120개 통과) |
+| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-17 기준 125개 통과) |
 | 프론트 | `npx tsc -b`, `npm run lint`, `npm run build` |
 
 ## 데모 데이터와 DB

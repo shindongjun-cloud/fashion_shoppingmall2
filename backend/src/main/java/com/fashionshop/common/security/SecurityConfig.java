@@ -127,6 +127,10 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/admin/coupons", "/api/admin/coupons/*/issues", "/api/admin/points", "/api/admin/points/members/*").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/coupons", "/api/admin/coupons/*/status", "/api/admin/coupons/*/issue", "/api/admin/coupon-issues/*/revoke",
                         "/api/admin/points/members/*/grant", "/api/admin/points/members/*/deduct").hasRole("ADMIN")
+                // 할인 행사 (2026-12-17)
+                .requestMatchers(HttpMethod.GET, "/api/admin/promotions", "/api/admin/promotions/*").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/admin/promotions", "/api/admin/promotions/*/products", "/api/admin/promotions/*/products/*/remove",
+                        "/api/admin/promotions/*/status", "/api/admin/promotions/*/edit").hasRole("ADMIN")
                 // AI 에이전트: 에이전트 API는 키·토큰을 AgentService가 직접 확인해요 / 회원 연결 / 관리자(최고 관리자는 AgentService가 확인)
                 .requestMatchers(HttpMethod.GET, "/api/agent/products", "/api/agent/products/*", "/api/agent/cart").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/agent/token", "/api/agent/cart/items", "/api/agent/cart/remove").permitAll()

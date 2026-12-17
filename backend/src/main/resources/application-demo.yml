@@ -13,6 +13,8 @@ shop:
     # 송장번호가 가짜라 실제 택배사 조회 링크는 숨기고, 주문 상세에 배송 단계를 보여 줘요
     tracking-url: ""
   demo:
+    # 데모 할인 행사 2개(겨울 아우터 20%, 회원 전용 니트 10%)를 행사가 하나도 없을 때 넣어요 (2026-12-17)
+    promotions: true
     # AI 에이전트 체험 화면(/agent/demo): 서버 안의 가짜 에이전트가 공개 에이전트 API를 진짜로 불러요. 운영에서는 끔(기본 false)
     agent-playground:
       enabled: true

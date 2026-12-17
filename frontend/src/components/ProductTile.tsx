@@ -13,7 +13,11 @@ export default function ProductTile({ p }: { p: ProductCard }) {
         </div>
         <p className="tile-cat">{p.categoryName}</p>
         <p className="tile-name">{p.productName}</p>
-        <p className="tile-price">{formatPrice(p.price)}</p>
+        {p.promotion && p.listPrice > p.price ? (
+          <p className="tile-price">
+            <span className="sale-rate">{p.promotion.rate}%</span> {formatPrice(p.price)} <s className="list-price">{formatPrice(p.listPrice)}</s>
+          </p>
+        ) : <p className="tile-price">{formatPrice(p.price)}</p>}
         <div className="tile-swatches">
           {p.colors.map((c) => <span key={c.code} title={c.name} style={{ background: c.hex }} />)}
         </div>

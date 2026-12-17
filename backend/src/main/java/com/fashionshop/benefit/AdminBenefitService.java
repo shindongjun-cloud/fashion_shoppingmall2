@@ -77,9 +77,17 @@ public class AdminBenefitService {
     public record TargetForm(boolean exclude, String type, String key, boolean includeChildren) {
     }
 
+    /** saleItemAllowed = 할인 행사 상품에도 쓰는 쿠폰인가. 비우면 아니오(축소 설계 기본값). 배송비 쿠폰은 늘 예 */
     public record PolicyForm(String name, String purpose, String discountType, Integer discountValue, Long maxDiscount, long minOrder,
                              boolean firstPurchaseOnly, Integer validDays, LocalDate validFrom, LocalDate validTo, List<TargetForm> targets,
-                             String displayText, String kind) {
+                             String displayText, String kind, Boolean saleItemAllowed) {
+        /** 할인 행사 전에 만든 호출(테스트)용: 할인 상품에도 사용 = 예 (그때 동작 그대로) */
+        public PolicyForm(String name, String purpose, String discountType, Integer discountValue, Long maxDiscount, long minOrder,
+                          boolean firstPurchaseOnly, Integer validDays, LocalDate validFrom, LocalDate validTo, List<TargetForm> targets,
+                          String displayText, String kind) {
+            this(name, purpose, discountType, discountValue, maxDiscount, minOrder, firstPurchaseOnly, validDays, validFrom, validTo, targets,
+                    displayText, kind, true);
+        }
     }
 
     /** 쿠폰 정책 만들기 (작성 상태). 용도별 발급 한도: 가입 = 평생 1회, 생일 = 연 1회, 회원 정기 = 월 1회, 보상 = 제한 없음 (BN-22) */
@@ -139,10 +147,10 @@ public class AdminBenefitService {
                 INSERT INTO coupon_policy (coupon_policy_code, coupon_name, coupon_purpose_type, coupon_kind_type, discount_type, discount_value,
                        max_discount_amount, min_order_amount, is_sale_item_allowed, is_first_purchase_only, target_scope_type, validity_type, valid_days,
                        valid_from, valid_to, issue_limit_type, display_text, created_by, updated_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
                 .params(codeNo, name, "COUPON_PURPOSE_TYPE." + f.purpose(), shipKind ? "COUPON_KIND_TYPE.SHIPPING" : "COUPON_KIND_TYPE.ORDER",
                         "COUPON_DISCOUNT_TYPE." + f.discountType(), free ? null : f.discountValue(),
-                        rate ? f.maxDiscount() : null, f.minOrder(), f.firstPurchaseOnly(), anyInclude ? "COUPON_SCOPE_TYPE.TARGETED" : "COUPON_SCOPE_TYPE.ALL",
+                        rate ? f.maxDiscount() : null, f.minOrder(), shipKind || Boolean.TRUE.equals(f.saleItemAllowed()), f.firstPurchaseOnly(), anyInclude ? "COUPON_SCOPE_TYPE.TARGETED" : "COUPON_SCOPE_TYPE.ALL",
                         days ? "VALIDITY_TYPE.DAYS_FROM_ISSUE" : "VALIDITY_TYPE.FIXED_PERIOD", days ? f.validDays() : null,
                         days ? null : f.validFrom().atStartOfDay(), days ? null : f.validTo().atTime(23, 59, 59), "ISSUE_LIMIT_TYPE." + limit,
                         f.displayText() == null || f.displayText().isBlank() ? null : f.displayText().strip(), by, by).update();

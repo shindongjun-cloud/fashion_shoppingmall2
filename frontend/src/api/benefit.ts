@@ -23,6 +23,8 @@ export type PolicyForm = {
   targets: { exclude: boolean; type: string; key: string; includeChildren: boolean }[]; displayText: string | null
   /** ORDER(주문 금액 할인) 또는 SHIPPING(배송비 쿠폰: 무료·정액) */
   kind: string
+  /** 할인 행사 상품에도 쓰는가 (기본 아니오 = 행사 상품은 쿠폰 대상에서 빠짐) */
+  saleItemAllowed: boolean
 }
 export type IssueRow = {
   couponIssueId: number; memberId: number; memberName: string | null; channel: string; round: string; status: string
@@ -59,3 +61,39 @@ export const grantPoints = (memberId: number, amount: number, type: string, reas
   postJson<void>(`/api/admin/points/members/${memberId}/grant`, { amount, type, reason })
 export const deductPoints = (memberId: number, amount: number, reason: string) =>
   postJson<void>(`/api/admin/points/members/${memberId}/deduct`, { amount, type: 'ADMIN', reason })
+
+// ---------------------------------------------------------------- 관리자 할인 행사 (backend/.../benefit/PromotionController.java)
+export type PromotionRow = {
+  code: string; name: string; target: string; discount: string; startAt: string; endAt: string
+  status: string; state: string; products: number; createdBy: string | null; approvedBy: string | null; displayText: string | null
+}
+export type PromotionProduct = {
+  productCode: string; productName: string; categoryName: string; listPrice: number | null; salePrice: number | null
+  status: string; addSource: string; excludedAt: string | null
+}
+export type PromotionDetail = {
+  promotion: PromotionRow; discountType: string; discountValue: number; targetCustomerType: string
+  endReasonType: string | null; endReason: string | null; needsApproval: boolean; products: PromotionProduct[]; orderItems: number
+}
+export type PromotionForm = {
+  code: string | null; name: string; displayText: string | null; target: 'ALL' | 'MEMBER'; discountType: 'RATE' | 'AMOUNT'
+  discountValue: number | null; startAt: string; endAt: string
+}
+export type PromotionAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'CONFIRM' | 'CANCEL' | 'END'
+export const PROMOTION_EDIT_ROLES = ['SUPER', 'MARKETING']
+export const END_REASONS = [
+  { value: 'MISTAKE', label: '오입력 (이 가격의 결제 대기 주문을 취소해요)' },
+  { value: 'QUALITY', label: '품질 문제' },
+  { value: 'ETC', label: '기타' },
+]
+const enc = encodeURIComponent
+export const fetchPromotions = () => getJson<PromotionRow[]>('/api/admin/promotions')
+export const fetchPromotion = (code: string) => getJson<PromotionDetail>(`/api/admin/promotions/${enc(code)}`)
+export const createPromotion = (f: PromotionForm) => postJson<{ code: string }>('/api/admin/promotions', f)
+export const updatePromotion = (code: string, f: PromotionForm) => postJson<void>(`/api/admin/promotions/${enc(code)}/edit`, f)
+export const addPromotionProducts = (code: string, body: { productCodes?: string[]; categoryCode?: string }) =>
+  postJson<{ added: number; skipped: string[] }>(`/api/admin/promotions/${enc(code)}/products`, body)
+export const removePromotionProduct = (code: string, productCode: string) =>
+  postJson<void>(`/api/admin/promotions/${enc(code)}/products/${enc(productCode)}/remove`, {})
+export const promotionAction = (code: string, action: PromotionAction, reasonType?: string, reason?: string) =>
+  postJson<{ status: string; canceledOrders: number; skippedOrders: number }>(`/api/admin/promotions/${enc(code)}/status`, { action, reasonType, reason })

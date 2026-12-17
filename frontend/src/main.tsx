@@ -41,6 +41,7 @@ import AdminProductEditPage from './admin/AdminProductEditPage'
 import AdminCategoriesPage from './admin/AdminCategoriesPage'
 import AdminInventoryPage from './admin/AdminInventoryPage'
 import AdminCouponsPage from './admin/AdminCouponsPage'
+import AdminPromotionsPage from './admin/AdminPromotionsPage'
 import AdminPointsPage from './admin/AdminPointsPage'
 import AdminReviewsPage from './admin/AdminReviewsPage'
 import AdminStatsPage from './admin/AdminStatsPage'
@@ -98,6 +99,7 @@ const router = createBrowserRouter([
       { path: 'categories', element: <AdminCategoriesPage /> },
       { path: 'inventory', element: <AdminInventoryPage /> },
       { path: 'coupons', element: <AdminCouponsPage /> },
+      { path: 'promotions', element: <AdminPromotionsPage /> },
       { path: 'points', element: <AdminPointsPage /> },
       { path: 'reviews', element: <AdminReviewsPage /> },
       { path: 'stats', element: <AdminStatsPage /> },

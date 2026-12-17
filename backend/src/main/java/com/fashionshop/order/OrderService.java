@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.fashionshop.benefit.BenefitService;
 import com.fashionshop.cart.CartService;
+import com.fashionshop.product.catalog.ProductCatalogService;
 import com.fashionshop.cart.CartService.CartLine;
 import com.fashionshop.cart.CartService.LineState;
 import com.fashionshop.common.crypto.CryptoService;
@@ -154,7 +155,10 @@ public class OrderService {
     /** 장바구니 줄 → 물건 1개씩 (주문 상품 줄과 같은 순서) */
     static List<BenefitService.Unit> units(List<CartLine> lines) {
         List<BenefitService.Unit> out = new ArrayList<>();
-        for (CartLine l : lines) for (int q = 0; q < l.quantity(); q++) out.add(new BenefitService.Unit(l.productCode(), l.price()));
+        for (CartLine l : lines) {
+            boolean onSale = l.listPrice() != null && l.price() != null && l.price() < l.listPrice();
+            for (int q = 0; q < l.quantity(); q++) out.add(new BenefitService.Unit(l.productCode(), l.price(), onSale));
+        }
         return out;
     }
 
@@ -323,17 +327,20 @@ public class OrderService {
                 .update();
 
         // 4) 주문 상품: 물건 1개 = 1줄 (부분 취소·반품을 1개 단위로 하려고). 가격·이름·사진은 스냅샷
+        //    판매가 = 정가 − 할인 행사 할인 (주문 생성 시각 기준, 축소 설계 03-order). 행사 ID·이름·할인 금액도 줄마다 남겨요
+        boolean member = "CUSTOMER_TYPE.MEMBER".equals(p.customerType());
         int seq = 0;
         for (CartLine l : p.lines()) {
             for (int q = 0; q < l.quantity(); q++) {
                 seq++;
                 int n = jdbc.sql("""
                         INSERT INTO order_item (order_id, order_item_seq, sku_id, product_id, price_start_at, product_code, sku_code, product_name,
-                               color_name, size_name, image_url, list_price, sale_price, coupon_allocated_amount, point_allocated_amount, payment_amount,
-                               cart_added_by_type, created_by, updated_by)
+                               color_name, size_name, image_url, list_price, promotion_id, promotion_discount_amount, promotion_name, sale_price,
+                               coupon_allocated_amount, point_allocated_amount, payment_amount, cart_added_by_type, created_by, updated_by)
                         SELECT ?, ?, k.sku_id, k.product_id, pp.start_at, p.product_code, k.sku_code, p.product_name, co.color_name, sz.size_name,
                                (SELECT m.media_url FROM product_media m WHERE m.product_color_id = k.product_color_id ORDER BY m.display_order LIMIT 1),
-                               pp.list_price, pp.list_price, ?, ?, pp.list_price - ? - ?,
+                               pp.list_price, promo.promotion_id, COALESCE(promo.discount, 0), promo.promotion_name, pp.list_price - COALESCE(promo.discount, 0),
+                               ?, ?, pp.list_price - COALESCE(promo.discount, 0) - ? - ?,
                                IF(ci.first_added_by_type = 'ACTOR_TYPE.AGENT', 'CART_SOURCE_TYPE.AGENT', 'CART_SOURCE_TYPE.CUSTOMER'), ?, ?
                           FROM sku k
                           JOIN product p ON p.product_id = k.product_id
@@ -343,13 +350,14 @@ public class OrderService {
                           JOIN product_price pp ON pp.product_id = k.product_id AND pp.status = 'PRICE_STATUS.CONFIRMED'
                                AND pp.start_at = (SELECT MAX(x.start_at) FROM product_price x
                                                    WHERE x.product_id = k.product_id AND x.status = 'PRICE_STATUS.CONFIRMED' AND x.start_at <= ?)
+                          %s
                           LEFT JOIN cart_item ci ON ci.member_id = ? AND ci.sku_id = k.sku_id
-                         WHERE k.sku_code = ?""")
+                         WHERE k.sku_code = ?""".formatted(ProductCatalogService.promoJoin("pp.list_price", member)))
                         .params(orderId, seq, plan.couponAlloc()[seq - 1], plan.pointAlloc()[seq - 1], plan.couponAlloc()[seq - 1], plan.pointAlloc()[seq - 1],
                                 by, by, now, p.customerId(), l.skuCode()).update();
                 if (n != 1) throw new BusinessRuleException(l.productName() + ": 지금 가격을 찾지 못했어요. 새로고침해 주세요");
                 long price = jdbc.sql("SELECT sale_price FROM order_item WHERE order_id = ? AND order_item_seq = ?").params(orderId, seq).query(Long.class).single();
-                if (price != l.price()) throw new BusinessRuleException("그 사이 " + l.productName() + " 가격이 바뀌었어요. 새로고침해 주세요");
+                if (price != l.price()) throw new BusinessRuleException("그 사이 " + l.productName() + " 가격이 바뀌었어요(할인 행사 시작·끝 등). 새로고침해 주세요");
             }
         }
         return orderId;
@@ -403,6 +411,40 @@ public class OrderService {
                        SET g.destroy_scheduled_at = NOW(3) + INTERVAL 1 DAY, g.updated_by = ?
                      WHERE o.order_id = ? AND g.status = 'GUEST_STATUS.ACTIVE'""").params(by, orderId).update();
         }
+    }
+
+    /**
+     * 할인 행사를 "오입력"으로 조기 종료: 그 행사 가격으로 만든 결제 대기 주문을 취소해요 (축소 설계 07-benefit 조기 종료 사유).
+     * 결제창만 열고 승인 요청을 안 보낸 결제(결제 키 없음)는 포기로 닫고 취소해요. 승인 요청을 보냈거나 결과 확인 중인 결제가 있는 주문은
+     * 돈이 빠졌을 수 있어 건드리지 않고 건수만 돌려줘요(관리자가 결제 확인 화면에서 처리). 반환 = {취소 건수, 못 한 건수}
+     */
+    public int[] closeUnpaidForPromotion(long promotionId, String reason, String by) {
+        List<Long> pending = jdbc.sql("""
+                SELECT DISTINCT o.order_id FROM orders o JOIN order_item oi ON oi.order_id = o.order_id
+                 WHERE oi.promotion_id = ? AND o.status = 'ORDER_STATUS.PENDING' ORDER BY o.order_id FOR UPDATE""")
+                .param(promotionId).query(Long.class).list();
+        int done = 0;
+        int skipped = 0;
+        for (long orderId : pending) {
+            List<Long> windows = jdbc.sql("""
+                    SELECT payment_id FROM payment WHERE order_id = ? AND status = 'PAYMENT_STATUS.IN_PROGRESS' AND pg_payment_key IS NULL FOR UPDATE""")
+                    .param(orderId).query(Long.class).list();
+            for (long pay : windows) {
+                session.set(DbSession.PAYMENT_REASON_TYPE, "ABANDONED");
+                session.set(DbSession.PAYMENT_REASON, reason);
+                jdbc.sql("UPDATE payment SET status = 'PAYMENT_STATUS.ABORTED', updated_by = ? WHERE payment_id = ? AND status = 'PAYMENT_STATUS.IN_PROGRESS'")
+                        .params(by, pay).update();
+            }
+            long live = jdbc.sql("SELECT COUNT(*) FROM payment WHERE order_id = ? AND status IN ('PAYMENT_STATUS.IN_PROGRESS', 'PAYMENT_STATUS.UNKNOWN')")
+                    .param(orderId).query(Long.class).single();
+            if (live > 0) {
+                skipped++;
+                continue;
+            }
+            closeUnpaid(orderId, "CANCELED", "ADMIN_CANCELED", reason, by, null);
+            done++;
+        }
+        return new int[] { done, skipped };
     }
 
     /** "니트 외 2건" (카드 명세서에 찍혀요, 100자까지) */

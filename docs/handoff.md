@@ -117,7 +117,8 @@ Claude는 `CLAUDE.md`(자동으로 읽힘) → 이 파일 순서로 읽어요.
 
    - 참고(코드 위치): 할인 행사·발주·세부 권한·결제사 알림 테이블은 각각 V8·V7·V11·V5 마이그레이션. 주문 상품에 행사를 연결하는 칸 = `order_item.promotion_id`, 입고가 발주를 가리키는 칸 = `receipt`·`receipt_item`의 FK
 
-   - **할 것**: 위 추천을 사용자에게 보여 주고 무엇을 할지 고르게 하기 → 고른 것은 평소처럼 **시나리오·데이터 넣어 보기**부터 같이 정한 뒤 구현. 설계 원본은 `docs/design/07-benefit/`(할인 행사), `docs/design/06-inventory/`(발주), `docs/design/reduced/`(축소본) 참고
+   - **결정(2026-12-17)**: 위 추천대로. **할인 행사는 구현 끝** (worklog 18절). 남은 것: 발주 구현 → 세부 권한·결제사 알림은 handoff에 이유 적기
+   - **설계는 끝났어요. 축소본만 봐요**: `docs/design/reduced/` + `sql/ddl/`(`91_triggers.sql` 포함). 원본 `docs/design/0x-*/`는 읽지 않아요(섞임). 축소 문서에 규칙 번호만 있으면 축소 SQL의 CHECK 주석·트리거에서 실제 규칙을 읽어요. 남은 건 구현 세부(화면 배치·데모 데이터)라 Claude가 제안하고 사용자가 고쳐요
    - 대조 방법(다시 돌릴 때): 마이그레이션의 `CREATE TABLE` 이름을 모아 `backend/src/main/java`에서 이름이 안 나오는 것 → 그중 `V14__triggers.sql`에서 `INSERT INTO`가 있는 건 트리거가 채우는 것
 1. **사용자가 화면을 눌러 보고 고칠 곳 알려 주기** → 고치기. 요청하면 기능별로 문제·수정·코드 설명
 2. **커밋·push** (사용자가 말할 때, origin2 main)

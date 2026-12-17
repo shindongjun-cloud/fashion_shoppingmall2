@@ -38,8 +38,11 @@ public class BenefitService {
 
     // ================================================================ 주문서: 쓸 수 있는 쿠폰·적립금
 
-    /** 주문할 물건 1개 (1개 = 1줄, 주문 상품과 같은 단위) */
-    public record Unit(String productCode, long price) {
+    /** 주문할 물건 1개 (1개 = 1줄, 주문 상품과 같은 단위). price = 판매가, onSale = 할인 행사가 적용된 물건 */
+    public record Unit(String productCode, long price, boolean onSale) {
+        public Unit(String productCode, long price) {
+            this(productCode, price, false);
+        }
     }
 
     public record CouponOption(long couponIssueId, String name, String condition, long discount, LocalDateTime expiresAt, boolean usable,
@@ -90,7 +93,7 @@ public class BenefitService {
                 + REPLACEABLE + "))" : "";
         return jdbc.sql("""
                 SELECT ci.coupon_issue_id, ci.expires_at, cp.coupon_policy_id, cp.coupon_name, cp.coupon_kind_type, cp.discount_type, cp.discount_value,
-                       cp.max_discount_amount, cp.min_order_amount, cp.is_first_purchase_only, cp.target_scope_type
+                       cp.max_discount_amount, cp.min_order_amount, cp.is_first_purchase_only, cp.target_scope_type, cp.is_sale_item_allowed
                   FROM coupon_issue ci JOIN coupon_policy cp ON cp.coupon_policy_id = ci.coupon_policy_id
                  WHERE ci.member_id = ? AND (ci.status = 'COUPON_ISSUE_STATUS.AVAILABLE'%s) AND ci.valid_from <= NOW(3) AND ci.expires_at > NOW(3)
                  ORDER BY ci.expires_at""".formatted(held)).param(memberId).query().listOfRows();
@@ -103,7 +106,8 @@ public class BenefitService {
             default -> "배송비 무료";
         };
         long min = num(c, "min_order_amount");
-        return d + (min > 0 ? " · " + String.format("%,d", min) + "원 이상" : "") + (Boolean.TRUE.equals(bool(c.get("is_first_purchase_only"))) ? " · 첫 구매" : "");
+        return d + (min > 0 ? " · " + String.format("%,d", min) + "원 이상" : "") + (Boolean.TRUE.equals(bool(c.get("is_first_purchase_only"))) ? " · 첫 구매" : "")
+                + (Boolean.FALSE.equals(bool(c.get("is_sale_item_allowed"))) && !SHIPPING_KIND.equals(c.get("coupon_kind_type")) ? " · 할인 행사 상품 제외" : "");
     }
 
     private record Eval(long eligible, long discount, boolean[] mask, String reason) {
@@ -119,13 +123,20 @@ public class BenefitService {
         if (ship && baseShippingFee <= 0) return new Eval(0, 0, mask, "이미 무료배송이에요");
         Map<String, Boolean> byProduct = new HashMap<>();
         long eligible = 0;
+        // 할인 상품 사용 가능 여부: 아니오면 할인 행사 상품은 대상에서 빠져요 (축소 설계 07-benefit 쿠폰 정책)
+        boolean saleAllowed = Boolean.TRUE.equals(bool(c.get("is_sale_item_allowed")));
+        boolean saleSkipped = false;
         for (int i = 0; i < units.size(); i++) {
             Unit u = units.get(i);
             boolean ok = byProduct.computeIfAbsent(u.productCode(), p -> targets(num(c, "coupon_policy_id"), (String) c.get("target_scope_type"), p));
+            if (ok && u.onSale() && !saleAllowed) {
+                ok = false;
+                saleSkipped = true;
+            }
             mask[i] = ok;
             if (ok) eligible += u.price();
         }
-        if (eligible == 0) return new Eval(0, 0, mask, "쿠폰을 쓸 수 있는 상품이 없어요");
+        if (eligible == 0) return new Eval(0, 0, mask, saleSkipped ? "할인 행사 상품에는 쓸 수 없는 쿠폰이에요" : "쿠폰을 쓸 수 있는 상품이 없어요");
         long min = num(c, "min_order_amount");
         if (eligible < min) return new Eval(eligible, 0, mask, String.format("대상 상품 %,d원 이상일 때 쓸 수 있어요", min));
         if (Boolean.TRUE.equals(bool(c.get("is_first_purchase_only")))) {
@@ -330,14 +341,14 @@ public class BenefitService {
     @Transactional(readOnly = true)
     public CouponUnmet couponUnmet(long orderId, java.util.Collection<Integer> leaving) {
         Map<String, Object> u = jdbc.sql("""
-                SELECT u.coupon_use_seq, cp.coupon_policy_id, cp.target_scope_type, cp.min_order_amount
+                SELECT u.coupon_use_seq, cp.coupon_policy_id, cp.target_scope_type, cp.min_order_amount, cp.is_sale_item_allowed
                   FROM order_coupon_use u JOIN coupon_issue ci ON ci.coupon_issue_id = u.coupon_issue_id
                   JOIN coupon_policy cp ON cp.coupon_policy_id = ci.coupon_policy_id
                  WHERE u.order_id = ? AND u.status = 'COUPON_USE_STATUS.USED' AND u.coupon_kind_type = 'COUPON_KIND_TYPE.ORDER'""")
                 .param(orderId).query().listOfRows().stream().findFirst().orElse(null);
         if (u == null) return null;
         List<Map<String, Object>> kept = jdbc.sql("""
-                SELECT order_item_seq, product_code, sale_price, coupon_allocated_amount FROM order_item
+                SELECT order_item_seq, product_code, sale_price, coupon_allocated_amount, promotion_id FROM order_item
                  WHERE order_id = ? AND status NOT IN ('ORDER_ITEM_STATUS.CANCELED', 'ORDER_ITEM_STATUS.RETURNED')""")
                 .param(orderId).query().listOfRows().stream()
                 .filter(r -> !leaving.contains(((Number) r.get("order_item_seq")).intValue())).toList();
@@ -347,7 +358,8 @@ public class BenefitService {
         long share = 0;
         for (var r : kept) {
             String code = (String) r.get("product_code");
-            if (hit.computeIfAbsent(code, p -> targets(num(u, "coupon_policy_id"), (String) u.get("target_scope_type"), p))) eligible += num(r, "sale_price");
+            boolean saleOk = r.get("promotion_id") == null || Boolean.TRUE.equals(bool(u.get("is_sale_item_allowed")));
+            if (saleOk && hit.computeIfAbsent(code, p -> targets(num(u, "coupon_policy_id"), (String) u.get("target_scope_type"), p))) eligible += num(r, "sale_price");
             share += num(r, "coupon_allocated_amount");
         }
         if (eligible > 0 && eligible >= num(u, "min_order_amount")) return null;
@@ -561,7 +573,7 @@ public class BenefitService {
         List<MyCoupon> coupons = new ArrayList<>();
         for (var r : jdbc.sql("""
                 SELECT ci.coupon_issue_id, cp.coupon_name, cp.coupon_kind_type, cp.discount_type, cp.discount_value, cp.max_discount_amount, cp.min_order_amount,
-                       cp.is_first_purchase_only, ci.status, ci.expires_at
+                       cp.is_first_purchase_only, cp.is_sale_item_allowed, ci.status, ci.expires_at
                   FROM coupon_issue ci JOIN coupon_policy cp ON cp.coupon_policy_id = ci.coupon_policy_id
                  WHERE ci.member_id = ? AND (ci.status IN ('COUPON_ISSUE_STATUS.AVAILABLE', 'COUPON_ISSUE_STATUS.RESERVED') OR ci.status_changed_at > NOW(3) - INTERVAL 90 DAY)
                  ORDER BY ci.status = 'COUPON_ISSUE_STATUS.AVAILABLE' DESC, ci.expires_at""").param(memberId).query().listOfRows()) {

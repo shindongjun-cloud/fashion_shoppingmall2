@@ -77,6 +77,7 @@ export default function AdminLayout() {
             {canInventory && <NavLink to="/admin/inventory">재고</NavLink>}
             {(canProducts || canInventory) && <span className="admin-nav-sep" aria-hidden="true" />}
             {canBenefits && <>
+              <NavLink to="/admin/promotions">할인 행사</NavLink>
               <NavLink to="/admin/coupons">쿠폰</NavLink>
               <NavLink to="/admin/points">적립금</NavLink>
               {me.roleCode !== 'FINANCE' && <NavLink to="/admin/reviews">리뷰</NavLink>}

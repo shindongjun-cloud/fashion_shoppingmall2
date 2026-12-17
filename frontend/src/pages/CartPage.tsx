@@ -126,7 +126,10 @@ function Line({ line: l, busy, run, update, remove }: LineProps) {
       <div className="cart-info">
         <Link to={`/products/${l.productCode}?color=${l.colorCode}`} className="cart-name">{l.productName}</Link>
         <p className="cart-option">{l.colorName} / {l.sizeName}</p>
-        {l.price !== null && <p className="cart-unit">{formatPrice(l.price)}</p>}
+        {l.price !== null && <p className="cart-unit">
+          {l.listPrice != null && l.listPrice > l.price && <><s className="list-price">{formatPrice(l.listPrice)}</s> </>}{formatPrice(l.price)}
+          {l.promotionName && <span className="cart-promo"> · {l.promotionName}</span>}
+        </p>}
         {l.agentName && <p className="cart-agent">{l.agentName} 에이전트가 담음 · 수량을 고치면 내가 관리하는 상품이 돼요</p>}
         {l.message && <p className={`cart-msg ${l.state === 'OVER_LIMIT' || l.state === 'LOW_STOCK' ? 'warn' : 'bad'}`}>{l.message}</p>}
       </div>

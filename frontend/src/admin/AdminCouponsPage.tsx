@@ -10,7 +10,7 @@ import type { AdminCtx } from './useAdmin'
 
 const EMPTY: PolicyForm = {
   name: '', purpose: 'COMPENSATION', discountType: 'AMOUNT', discountValue: 3000, maxDiscount: null, minOrder: 0, firstPurchaseOnly: false,
-  validDays: 30, validFrom: null, validTo: null, targets: [], displayText: null, kind: 'ORDER',
+  validDays: 30, validFrom: null, validTo: null, targets: [], displayText: null, kind: 'ORDER', saleItemAllowed: false,
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.problems.join(' / ') : fallback)
@@ -116,6 +116,7 @@ function PolicyCreate({ onDone }: { onDone: (code: string | null) => void }) {
             {targetType && <input value={targetKeys} onChange={(e) => setTargetKeys(e.target.value)} placeholder="쉼표로 여러 개" />}
           </span>
         </label>
+        {f.kind === 'ORDER' && <label className="check-line"><input type="checkbox" checked={f.saleItemAllowed} onChange={(e) => set({ saleItemAllowed: e.target.checked })} /> 할인 행사 상품에도 사용 (끄면 행사 상품은 쿠폰 대상에서 빠져요)</label>}
         <label className="check-line"><input type="checkbox" checked={f.firstPurchaseOnly} onChange={(e) => set({ firstPurchaseOnly: e.target.checked })} /> 첫 구매 고객만</label>
       </div>
       {err && <p className="form-error">{err}</p>}

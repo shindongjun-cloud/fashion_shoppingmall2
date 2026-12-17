@@ -418,11 +418,11 @@ public class AgentService {
     // ================================================================ 에이전트 API: 상품·장바구니
 
     public ProductCatalogService.Page<ProductCatalogService.ProductCard> products(Caller c, String q, String category, int page) {
-        return catalog.list(blank(category) ? null : category, q, "new", page);
+        return catalog.list(blank(category) ? null : category, q, "new", page, true);   // 에이전트는 회원 대신 움직여요
     }
 
     public Optional<ProductCatalogService.ProductDetail> product(Caller c, String code) {
-        return catalog.detail(code);
+        return catalog.detail(code, true);
     }
 
     /** 장바구니 보기 (위임 단계 ≥ 장바구니 보기). 줄마다 이 에이전트가 관리하는 줄인지 표시 */

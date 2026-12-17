@@ -35,13 +35,13 @@ class SkeletonTest extends IntegrationTest {
     @Value("${shop.demo.admin-password}") String demoPassword;
 
     @Test
-    void flyway가_테이블_95개와_트리거_143개를_만든다() throws Exception {
+    void flyway가_테이블_95개와_트리거_147개를_만든다() throws Exception {
         assertThat(count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='shop' AND table_name <> 'flyway_schema_history'")).isEqualTo(95);
         // 트리거는 앱 계정(shop_app)에게 안 보여요(권한 분리). 그래서 만든 계정(shop_owner)으로 세어요
         try (var c = java.sql.DriverManager.getConnection(MYSQL.getJdbcUrl(), "shop_owner", "owner-test-pw");
              var rs = c.createStatement().executeQuery("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema='shop'")) {
             rs.next();
-            assertThat(rs.getLong(1)).isEqualTo(143);
+            assertThat(rs.getLong(1)).isEqualTo(147);   // V14 143개 + V37 할인 행사 T20 4개
         }
         assertThat(count("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema='shop'")).isZero();
         assertThat(count("SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='shop'")).isEqualTo(404);

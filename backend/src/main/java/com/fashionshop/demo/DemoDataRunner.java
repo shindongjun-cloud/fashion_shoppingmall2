@@ -35,6 +35,18 @@ public class DemoDataRunner implements ApplicationRunner {
     private final int customerCount;
     private final String demoCustomerPassword;
     private final PasswordEncoder passwordEncoder;
+    // 데모 할인 행사 (setter 주입: 테스트가 만드는 DemoDataRunner는 기본값 false라 행사를 넣지 않아요)
+    private boolean demoPromotions;
+    private org.springframework.transaction.support.TransactionTemplate tx;
+    private com.fashionshop.common.db.DbSession dbSession;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void promotions(@Value("${shop.demo.promotions:false}") boolean enabled, org.springframework.transaction.support.TransactionTemplate tx,
+                    com.fashionshop.common.db.DbSession dbSession) {
+        this.demoPromotions = enabled;
+        this.tx = tx;
+        this.dbSession = dbSession;
+    }
 
     public DemoDataRunner(AdminAccountService admins, @Value("${shop.demo.admin-password:}") String demoAdminPassword,
                           DemoProductSeeder productSeeder, JdbcClient jdbc,
@@ -57,6 +69,7 @@ public class DemoDataRunner implements ApplicationRunner {
         seedAdmins();
         seedProducts();
         seedCustomers();
+        seedPromotions();
         prepareAdminFirstLogin();
     }
 
@@ -106,6 +119,39 @@ public class DemoDataRunner implements ApplicationRunner {
         var staff = jdbc.sql("SELECT admin_id FROM admin WHERE admin_type = 'ADMIN_TYPE.STAFF' ORDER BY admin_id LIMIT 2")
                 .query(Long.class).list();
         productSeeder.seed(productsFile, staff.get(0), staff.get(1));
+    }
+
+    /**
+     * 데모 할인 행사 2개 (행사가 하나도 없을 때만, shop.demo.promotions = true일 때만): 상품 목록·상세·주문에서 할인 가격을 바로 보려고.
+     * 확정은 행사 서비스와 같은 규칙(T20 겹침·고정)을 DB 트리거가 지켜요. 작성 = 관리자1 (할인율 50% 이하라 승인 없이 확정)
+     */
+    private void seedPromotions() {
+        if (!demoPromotions) return;
+        if (jdbc.sql("SELECT COUNT(*) FROM promotion").query(Long.class).single() > 0) return;
+        var staff = jdbc.sql("SELECT admin_id FROM admin WHERE admin_type = 'ADMIN_TYPE.STAFF' ORDER BY admin_id LIMIT 1").query(Long.class).list();
+        if (staff.isEmpty()) return;
+        String by = "ADMIN:" + staff.get(0);
+        tx.executeWithoutResult(s -> {
+            dbSession.set(com.fashionshop.common.db.DbSession.ADMIN_ID, staff.get(0));
+            seedPromotion("WINTER-OUTER-2026", "겨울 아우터 20%", "겨울 아우터 최대 20% 할인", "ALL", 20, "OUTER", by);
+            seedPromotion("MEMBER-KNIT-2026", "회원 전용 니트 10%", "회원만 니트 10% 추가 할인", "MEMBER", 10, "KNIT", by);
+        });
+        log.info("[데모] 할인 행사 2개를 만들었어요 (겨울 아우터 20%, 회원 전용 니트 10%)");
+    }
+
+    private void seedPromotion(String code, String name, String text, String target, int rate, String category, String by) {
+        jdbc.sql("""
+                INSERT INTO promotion (promotion_code, promotion_name, target_customer_type, discount_type, discount_value, start_at, end_at,
+                       display_text, created_by, updated_by)
+                VALUES (?, ?, ?, 'DISCOUNT_TYPE.RATE', ?, DATE(NOW()) - INTERVAL 3 DAY, DATE(NOW()) + INTERVAL 30 DAY, ?, ?, ?)""")
+                .params(code, name, "PROMOTION_TARGET_CUSTOMER_TYPE." + target, rate, text, by, by).update();
+        long id = jdbc.sql("SELECT promotion_id FROM promotion WHERE promotion_code = ?").param(code).query(Long.class).single();
+        jdbc.sql("""
+                INSERT INTO promotion_product (promotion_id, product_id, add_source_type, created_by, updated_by)
+                SELECT ?, p.product_id, 'ADD_SOURCE_TYPE.BULK_CONDITION', ?, ? FROM product p JOIN category c ON c.category_id = p.category_id
+                  JOIN category pc ON pc.category_id = c.parent_category_id
+                 WHERE pc.category_code = ? AND p.status = 'PRODUCT_STATUS.ON_SALE'""").params(id, by, by, category).update();
+        jdbc.sql("UPDATE promotion SET status = 'PROMOTION_STATUS.CONFIRMED', updated_by = ? WHERE promotion_id = ?").params(by, id).update();
     }
 
     /** 관리자 2명: 둘 다 최고 관리자 (서로 OTP 초기화를 해 줄 수 있게, AD-35) */
