@@ -1,0 +1,6 @@
+# 점검 결과·데모 고객 아이디는 커밋하지 않아요
+node_modules/
+.local/
+out*/
+check*/
+po-out/

@@ -1,0 +1,27 @@
+# 화면 점검 스크립트 (Playwright, Edge)
+
+데이터나 화면을 바꾸면 관리자·고객 화면 전부를 돌며 API 4xx/5xx·브라우저 오류를 모으고 캡처해요(CLAUDE.md "화면 전수 점검").
+
+## 준비 (처음 한 번)
+
+```bash
+cd scripts/qa
+npm install
+```
+
+- 서버가 켜져 있어야 해요: 백엔드(demo) + 프론트 `npm run dev`(5173).
+- `.env`(저장소 맨 위)에서 `DEMO_ADMIN_PASSWORD`·`DEMO_CUSTOMER_PASSWORD`를 읽어요. 값은 출력하지 않아요.
+- 데모 고객 아이디는 처음 돌릴 때 DB(shop-mysql)에서 "자체 로그인 + 활성 + 주문 가장 많은 회원"을 골라 `.local/demo-cust-id.txt`에만 저장해요(Git 제외). **DB를 새로 만들면 `.local` 폴더를 지워요.**
+- 브라우저는 Edge 기본 경로. 다르면 `EDGE_PATH=실행파일경로`.
+
+## 사용
+
+| 스크립트 | 하는 일 | 명령 |
+| --- | --- | --- |
+| `full-check.mjs` | 관리자·고객 화면 약 62개 돌기 + 캡처 + `report.json` | `node full-check.mjs out 5173` |
+| `sheet2.mjs` | 캡처를 6장씩 모아 `sheet00.png …` (Claude가 한 번에 보기 좋게) | `node sheet2.mjs out` |
+| `session-expired.mjs` | 로그인이 사라진 뒤 장바구니 담기·구매하기 확인 | `node session-expired.mjs 5173` |
+| `po-flow.mjs` | 발주 → 확정 → 부분 입고(불량) → 마감 클릭 점검. **DB에 테스트 발주가 남아요 → 테스트 DB에서만** | `node po-flow.mjs po-out 5174` |
+| `unsel.mjs` | 점검 뒤 데모 고객 장바구니 선택 해제 | `node unsel.mjs 5173` |
+
+정상 결과: `full-check`에서 오류 화면은 로그인 전 `/api/me` 401(고객 첫 화면 6개)뿐이에요.

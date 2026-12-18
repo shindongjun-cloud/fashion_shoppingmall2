@@ -4,6 +4,16 @@ Claude는 `CLAUDE.md`(자동으로 읽힘) → 이 파일 순서로 읽어요.
 
 마지막 갱신: 2026-12-18 (학원) · 저장소 `fashion_shoppingmall2` (원격 이름 `origin2`), 브랜치 `main`
 
+## 집 PC(다른 PC)에서 시작하기
+
+1. `git pull origin2 main` (저장소 `projects/my-shop`)
+2. `.env`가 저장소 맨 위에 있는지 확인(USB). 값은 보지 말고 키 이름만: 아래 ".env" 절
+3. 데모 DB 새로 만들기(1년 매출·발주 기록, 약 17분): 지울 DB가 있으면 먼저 백업 → `docker compose down -v` → `docker compose up -d` → `cd backend && ./gradlew bootRun --args='--spring.profiles.active=demo'` (8080이 쓰이고 있으면 `--server.port=8081`). 로그 끝 `[데모 운영 기록] 끝`까지 기다려요
+4. `cd frontend && npm install && npm run dev` (8081이면 `BACKEND_PORT=8081 npm run dev`) → 관리자 `/admin/login`(admin1@example.com + `DEMO_ADMIN_PASSWORD` + 화면 인증번호)
+5. 화면 점검: `cd scripts/qa && npm install` 한 번 → `node full-check.mjs out 5173` → 오류는 로그인 전 401 6개뿐이어야 해요 (`scripts/qa/README.md`)
+
+필요한 프로그램: Docker Desktop, JDK(corretto, `JAVA_HOME`), Node, Edge. Claude 메모리는 PC마다 따로라 규칙은 CLAUDE.md, 진행 상황은 이 파일·worklog를 봐요.
+
 ## 지금까지 끝난 것
 
 | 순서 | 내용 | 커밋 |
@@ -146,7 +156,7 @@ BACKEND_PORT=8081 npm run dev              # http://localhost:5173
 ```
 
 - 학원 PC는 8080을 오라클 컨테이너가 써서 백엔드를 **8081**로 켜요. 8080이 비어 있으면 그냥 `./gradlew bootRun --args='--spring.profiles.active=demo'` + `npm run dev`도 돼요.
-- 처음 켜면 Flyway가 V1~V34를 적용하고(이미 있는 개발 DB는 다음 시작 때 새 번호만 더해요), demo 프로필이 데모 상품·회원 500명을 넣어요(이미 있으면 건너뜀).
+- 처음 켜면 Flyway가 V1~V38을 적용하고(이미 있는 개발 DB는 다음 시작 때 새 번호만 더해요), demo 프로필이 데모 상품·회원 500명을 넣어요(이미 있으면 건너뜀).
 - 서버를 끌 때: PowerShell `Get-NetTCPConnection -LocalPort 8081 | Stop-Process`
 - **AI 에이전트 체험**(데모 전용, 2026-12-16): 회원으로 로그인 → `http://localhost:5173/agent/demo` (내 정보 "AI 에이전트 체험하기"). 버튼으로 연결 → 토큰 → 검색 → 담기 → 철회까지, 오간 요청·응답이 보여요. worklog 17절
 
@@ -162,7 +172,7 @@ BACKEND_PORT=8081 npm run dev              # http://localhost:5173
 - **데모 관리자 첫 로그인**: 서버는 저장소 맨 위 `.env`만 읽어요. admin1 임시 비밀번호는 **`DEMO_ADMIN_PASSWORD`** 줄이에요(아래 `DEMO_CUSTOMER_PASSWORD`는 고객용이라 헷갈리지 않기). 값을 바꾸면 서버를 켤 때 다시 발급해요(첫 로그인 전만). 첫 로그인 땐 OTP 칸을 비워요. 메모장에서 값은 더블클릭 말고 `=` 뒤 클릭 → Shift+End로 복사해요(특수문자에서 선택이 끊겨요).
 - **출시 전에는 테스트 결제만 돼요.** `.env`의 토스 키가 `test_`로 시작하지 않으면(실제 키 `live_` 포함) 서버가 켜지지 않아요(`TossClient.requireTestKeys`). 출시 때는 설정이 아니라 코드를 일부러 바꿔야 풀려요.
 - 토스 문서 테스트 키로는 카드·토스페이 결제를 자동으로 끝까지 할 수 없어요(카드는 실제 카드사 창, 토스페이는 휴대폰 앱 로그인). 결제 완료 흐름은 `FakeToss`로 테스트해요.
-- 테스트 회원 moodwee938에 시험 주문 8건(모두 취소)이 있어요. 주문·결제 기록은 지우지 않는 설계라 그대로 둬요.
+- 예전 DB에 있던 테스트 회원의 시험 주문(모두 취소)은 2026-12-18 DB를 새로 만들면서 사라졌어요(백업 파일에만 있음).
 - **데모 DB를 새로 만들면** 백엔드를 켤 때 2026-01-01부터 지금까지의 운영 기록(주문 약 2,500건 + 행사·쿠폰·장바구니·상담 기록 등)을 만들어서 첫 실행이 약 17분 걸려요. 로그 끝에 결과 개수가 나오기 전에 끄지 마세요(중간에 끄면 일부만 들어가요 → DB를 다시 만들어요). 끄려면 `shop.demo.history: false`.
 - `docs/design/reduced/review/`는 커밋하지 않아요(QA 자료). 필요하면 USB로 옮겨요.
 - 문제 보고는 표로, 법률 내용은 "검증 필요"로, 선택지 대신 추천 하나.

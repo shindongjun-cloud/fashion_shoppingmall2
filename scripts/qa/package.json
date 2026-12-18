@@ -1,0 +1,9 @@
+{
+  "name": "my-shop-qa",
+  "private": true,
+  "type": "module",
+  "description": "화면 전수 점검용 Playwright 스크립트 (README.md)",
+  "dependencies": {
+    "playwright-core": "^1.65.2"
+  }
+}
