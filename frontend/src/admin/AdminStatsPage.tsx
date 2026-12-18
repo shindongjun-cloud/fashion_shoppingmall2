@@ -18,6 +18,7 @@ const TABS = [
 const PRESETS = [
   { label: '오늘', from: () => ymd(new Date()) }, { label: '7일', from: () => daysAgo(6) }, { label: '1개월', from: () => monthsAgo(1) },
   { label: '3개월', from: () => monthsAgo(3) }, { label: '1년', from: () => monthsAgo(12) },
+  { label: '올해', from: () => ymd(new Date()).slice(0, 4) + '-01-01' },   // 1월 1일부터 (운영 시작 2026-01-01에 맞춰 보기)
 ]
 
 // 통계 (카페24 "통계 대시보드·매출 분석·판매 상품 순위·장바구니 분석·구매액 상위 회원" 참고). 운영 참고용이에요
@@ -35,7 +36,7 @@ export default function AdminStatsPage() {
       {tab === 'products' && <Products />}
       {tab === 'carts' && <Carts />}
       {tab === 'buyers' && <Buyers />}
-      <p className="admin-muted">통계는 쇼핑몰 운영 참고용이에요. 세무 신고 자료로 쓰지 않아요. 결제 금액은 결제일, 환불 금액은 취소 완료일 기준이에요.</p>
+      <p className="admin-muted">통계는 쇼핑몰 운영 참고용이에요. 세무 신고 자료로 쓰지 않아요. 결제 금액은 결제일, 환불 금액은 취소 완료일 기준이에요. [1년]은 오늘부터 12개월 전, [올해]는 1월 1일부터예요.</p>
     </section>
   )
 }
