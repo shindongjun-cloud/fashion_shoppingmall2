@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router'
 import { adminLogout, fetchAdminMe, type AdminMe } from '../api/admin'
+import { PURCHASE_VIEW_ROLES } from '../api/purchase'
 import { STATS_ROLES, WITHDRAWAL_ROLES } from '../api/stats'
 import type { AdminCtx } from './useAdmin'
 
@@ -41,6 +42,7 @@ export default function AdminLayout() {
   const canOrders = !!me && ORDER_ROLES.includes(me.roleCode)
   const canProducts = !!me && PRODUCT_ROLES.includes(me.roleCode)
   const canInventory = !!me && INVENTORY_ROLES.includes(me.roleCode)
+  const canPurchase = !!me && PURCHASE_VIEW_ROLES.includes(me.roleCode)
   const canBenefits = !!me && BENEFIT_ROLES.includes(me.roleCode)
   const canStats = !!me && STATS_ROLES.includes(me.roleCode)
   const canCustomers = !!me && CUSTOMER_ROLES.includes(me.roleCode)
@@ -65,10 +67,11 @@ export default function AdminLayout() {
     { title: '취소·교환·반품·환불', icon: 'claim', show: canOrders, items: [
       ['/admin/claims', '취소 관리'], ['/admin/exchanges', '교환 관리'], ['/admin/returns', '반품 관리'], ['/admin/refunds', '환불 관리'],
     ] },
-    { title: '상품', icon: 'product', show: canProducts || canInventory, items: [
+    { title: '상품', icon: 'product', show: canProducts || canInventory || canPurchase, items: [
       ...(canProducts ? [['/admin/products', '상품 목록'] as MenuItem, ['/admin/categories', '분류·옵션 관리'] as MenuItem] : []),
       ...(canInventory ? [['/admin/inventory', '재고 관리'] as MenuItem, ['/admin/inventory?view=SOLD_OUT', '품절 상품'] as MenuItem,
         ['/admin/inventory?view=LOW', '재고 부족(안전 재고)'] as MenuItem] : []),
+      ...(canPurchase ? [['/admin/purchase-orders', '발주 관리'] as MenuItem, ['/admin/partners', '거래처 관리'] as MenuItem] : []),
     ] },
     { title: '프로모션', icon: 'promo', show: canBenefits, items: [
       ['/admin/promotions', '할인 행사'], ['/admin/coupons', '쿠폰 관리'],

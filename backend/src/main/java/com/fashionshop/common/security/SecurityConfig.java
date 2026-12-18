@@ -116,6 +116,13 @@ public class SecurityConfig {
                         "/api/admin/inventory/adjustments").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/inventory/safety-stock", "/api/admin/inventory/receipts", "/api/admin/inventory/adjustments",
                         "/api/admin/inventory/adjustments/*/approve", "/api/admin/inventory/adjustments/*/cancel").hasRole("ADMIN")
+                // 거래처·발주·발주 입고 (역할은 PartnerService·PurchaseOrderService가 다시 확인)
+                .requestMatchers(HttpMethod.GET, "/api/admin/partners", "/api/admin/purchase-orders", "/api/admin/purchase-orders/suggest",
+                        "/api/admin/purchase-orders/*").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/admin/partners", "/api/admin/partners/*", "/api/admin/partners/*/active",
+                        "/api/admin/purchase-orders", "/api/admin/purchase-orders/*",
+                        "/api/admin/purchase-orders/*/confirm", "/api/admin/purchase-orders/*/expected-date", "/api/admin/purchase-orders/*/close",
+                        "/api/admin/purchase-orders/*/cancel", "/api/admin/purchase-orders/*/receipts").hasRole("ADMIN")
                 // 통계·탈퇴 회원
                 .requestMatchers(HttpMethod.GET, "/api/admin/stats/*", "/api/admin/withdrawals").hasRole("ADMIN")
                 // 리뷰

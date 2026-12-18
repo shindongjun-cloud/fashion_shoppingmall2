@@ -1,6 +1,6 @@
 // 장바구니 API (backend/.../cart/CartController.java)
 // 회원: 서버(DB)에 저장. 비회원: 이 브라우저(localStorage)에 저장하고, 보여 줄 때만 서버에 지금 가격·재고를 물어봐요.
-import { ApiError, postJson } from './auth'
+import { ApiError, customerSessionExpired, postJson } from './auth'
 
 export type LineState = 'OK' | 'SOLD_OUT' | 'LOW_STOCK' | 'OVER_LIMIT' | 'UNAVAILABLE'
 
@@ -33,7 +33,7 @@ export const EMPTY_CART: CartView = { lines: [], selectedCount: 0, selectedTotal
 
 export async function fetchCart(): Promise<CartView> {
   const res = await fetch('/api/cart')
-  if (res.status === 401) throw new ApiError(['로그인이 끝났어요. 다시 로그인해 주세요'])
+  if (res.status === 401) throw customerSessionExpired('/api/cart')
   if (!res.ok) throw new ApiError([`서버 응답 ${res.status}`])
   return res.json()
 }

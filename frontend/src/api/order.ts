@@ -1,6 +1,6 @@
 // 주문·결제 API (backend/.../order/OrderController.java, payment/PaymentController.java)
 // 금액은 언제나 서버가 계산해요. 화면은 "내가 본 금액"을 보내서 그 사이 바뀌지 않았는지만 확인받아요.
-import { ApiError, postJson } from './auth'
+import { ApiError, customerSessionExpired, postJson } from './auth'
 import type { CartLine } from './cart'
 
 export type ShippingQuote = {
@@ -47,7 +47,7 @@ export type CheckoutResponse = { checkout: Checkout; tossClientKey: string; paym
 
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url)
-  if (res.status === 401) throw new ApiError(['LOGIN'])
+  if (res.status === 401) { customerSessionExpired(url); throw new ApiError(['LOGIN']) }   // 화면은 로그인 화면으로 보내요
   if (res.status === 404) throw new ApiError(['주문을 찾을 수 없어요'])
   const data = await res.json().catch(() => null)
   if (!res.ok) throw new ApiError(data?.problems ?? [`서버 응답 ${res.status}`])

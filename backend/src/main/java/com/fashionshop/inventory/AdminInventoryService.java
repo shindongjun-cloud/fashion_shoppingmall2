@@ -45,7 +45,7 @@ public class AdminInventoryService {
 
     public record StockRow(long skuId, String skuCode, String productCode, String productName, String colorName, String sizeName, String skuStatus,
                            String productStatus, long onHand, long reserved, long available, long inspection, long defect, long hold,
-                           long sold30d, String imageUrl) {
+                           long sold30d, String imageUrl, long incoming) {
     }
 
     public record StockPage(List<StockRow> items, int page, int pageSize, long total, int totalPages, int safetyStock, long soldOutCount,
@@ -80,7 +80,11 @@ public class AdminInventoryService {
                        (SELECT m.media_url FROM product_media m WHERE m.product_id = p.product_id AND (m.product_color_id = k.product_color_id OR m.product_color_id IS NULL)
                          ORDER BY m.product_color_id IS NULL, m.display_order LIMIT 1) AS image,
                        (SELECT COUNT(*) FROM order_item oi JOIN orders o ON o.order_id = oi.order_id WHERE oi.sku_id = k.sku_id
-                           AND o.paid_at >= NOW(3) - INTERVAL 30 DAY AND oi.status NOT IN ('ORDER_ITEM_STATUS.AWAITING_PAYMENT', 'ORDER_ITEM_STATUS.CANCELED')) AS sold30d
+                           AND o.paid_at >= NOW(3) - INTERVAL 30 DAY AND oi.status NOT IN ('ORDER_ITEM_STATUS.AWAITING_PAYMENT', 'ORDER_ITEM_STATUS.CANCELED')) AS sold30d,
+                       (SELECT IFNULL(SUM(poi.order_quantity - poi.received_quantity), 0) FROM purchase_order_item poi
+                          JOIN purchase_order po ON po.purchase_order_id = poi.purchase_order_id
+                         WHERE poi.sku_id = k.sku_id AND po.status IN ('PURCHASE_ORDER_STATUS.CONFIRMED', 'PURCHASE_ORDER_STATUS.PARTIAL_RECEIVED')
+                           AND poi.status IN ('PURCHASE_ORDER_ITEM_STATUS.WAITING', 'PURCHASE_ORDER_ITEM_STATUS.PARTIAL_RECEIVED')) AS incoming
                   FROM sku k JOIN product p ON p.product_id = k.product_id
                   JOIN product_color pc ON pc.product_color_id = k.product_color_id JOIN color c ON c.color_id = pc.color_id
                   JOIN size z ON z.size_id = k.size_id
@@ -114,7 +118,7 @@ public class AdminInventoryService {
                 .query((rs, i) -> new StockRow(rs.getLong("sku_id"), rs.getString("sku_code"), rs.getString("product_code"), rs.getString("product_name"),
                         rs.getString("color_name"), rs.getString("size_name"), code(rs.getString("sku_status")), code(rs.getString("product_status")),
                         rs.getLong("on_hand"), rs.getLong("reserved"), rs.getLong("available"), rs.getLong("inspection"), rs.getLong("defect"),
-                        rs.getLong("hold"), rs.getLong("sold30d"), rs.getString("image")))
+                        rs.getLong("hold"), rs.getLong("sold30d"), rs.getString("image"), rs.getLong("incoming")))
                 .list();
         return new StockPage(rows, safePage, safeSize, total, (int) Math.max(1, (total + safeSize - 1) / safeSize), safety, soldOut, low);
     }
@@ -225,7 +229,8 @@ public class AdminInventoryService {
         return no;
     }
 
-    private void receiptLedger(long skuId, long locationId, String grade, int qty, long receiptId, int seq, String by) {
+    /** 입고 원장 1줄 (기타 입고·발주 입고 공용). 입고를 확정하기 전에 정상·불량 줄을 넣어야 T16이 통과해요 */
+    public void receiptLedger(long skuId, long locationId, String grade, int qty, long receiptId, int seq, String by) {
         jdbc.sql("""
                 INSERT INTO stock_ledger (sku_id, stock_location_id, grade_type, movement_type, change_quantity, occurred_at, receipt_id, receipt_item_seq,
                                           lot_receipt_id, lot_receipt_item_seq, created_by, updated_by)
@@ -380,7 +385,8 @@ public class AdminInventoryService {
 
     // ================================================================ 도우미
 
-    private String number(String prefix) {
+    /** 입고·조정 번호: RC20261218-123456 (다른 서비스도 같은 규칙을 써요) */
+    public String number(String prefix) {
         for (int i = 0; i < 5; i++) {
             String no = prefix + jdbc.sql("SELECT DATE_FORMAT(NOW(), '%Y%m%d')").query(String.class).single() + "-" + String.format("%06d", random.nextInt(1_000_000));
             long used = jdbc.sql("SELECT (SELECT COUNT(*) FROM receipt WHERE receipt_no = ?) + (SELECT COUNT(*) FROM stock_adjustment WHERE adjustment_no = ?)")

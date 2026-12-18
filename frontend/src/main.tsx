@@ -43,6 +43,9 @@ import AdminProductsPage from './admin/AdminProductsPage'
 import AdminProductEditPage from './admin/AdminProductEditPage'
 import AdminCategoriesPage from './admin/AdminCategoriesPage'
 import AdminInventoryPage from './admin/AdminInventoryPage'
+import AdminPurchaseOrdersPage from './admin/AdminPurchaseOrdersPage'
+import AdminPurchaseOrderNewPage from './admin/AdminPurchaseOrderNewPage'
+import AdminPartnersPage from './admin/AdminPartnersPage'
 import AdminCouponsPage from './admin/AdminCouponsPage'
 import AdminPromotionsPage from './admin/AdminPromotionsPage'
 import AdminPointsPage from './admin/AdminPointsPage'
@@ -115,6 +118,9 @@ const router = createBrowserRouter([
       { path: 'products/:code', element: <AdminProductEditPage /> },
       { path: 'categories', element: <AdminCategoriesPage /> },
       { path: 'inventory', element: <AdminInventoryPage /> },
+      { path: 'purchase-orders', element: <AdminPurchaseOrdersPage /> },
+      { path: 'purchase-orders/new', element: <AdminPurchaseOrderNewPage /> },
+      { path: 'partners', element: <AdminPartnersPage /> },
       { path: 'coupons', element: <AdminCouponsPage /> },
       { path: 'promotions', element: <AdminPromotionsPage /> },
       { path: 'points', element: <AdminPointsPage /> },

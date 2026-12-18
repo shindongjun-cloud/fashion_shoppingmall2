@@ -6,6 +6,8 @@ export type StockRow = {
   skuId: number; skuCode: string; productCode: string; productName: string; colorName: string; sizeName: string; skuStatus: string
   productStatus: string; onHand: number; reserved: number; available: number; inspection: number; defect: number; hold: number
   sold30d: number; imageUrl: string | null
+  /** 확정·부분 입고 발주에서 아직 안 들어온 수량 */
+  incoming: number
 }
 export type StockPage = {
   items: StockRow[]; page: number; pageSize: number; total: number; totalPages: number; safetyStock: number; soldOutCount: number; lowCount: number

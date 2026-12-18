@@ -56,6 +56,8 @@ import com.fashionshop.order.GuestOrderService.GuestCreateRequest;
 import com.fashionshop.order.OrderService;
 import com.fashionshop.order.OrderService.CreateRequest;
 import com.fashionshop.payment.PaymentService;
+import com.fashionshop.purchase.PartnerService;
+import com.fashionshop.purchase.PurchaseOrderService;
 import com.fashionshop.review.ReviewService;
 import com.fashionshop.review.ReviewService.ReviewForm;
 
@@ -110,12 +112,17 @@ public class DemoHistorySeeder {
     private final AdminCustomerService customers;
     private final AgentService agents;
     private final CryptoService crypto;
+    private final PartnerService partnerService;
+    private final PurchaseOrderService purchases;
+    /** 데모 거래처 이름 → 거래처ID (1월 2일에 등록) */
+    private final Map<String, Long> partnerIds = new HashMap<>();
 
     public DemoHistorySeeder(JdbcClient jdbc, TransactionTemplate tx, DbClock clock, CartService cart, OrderService orders, PaymentService payments,
                              AdminOrderService adminOrders, AdminShippingService shipping, ReviewService reviews, ClaimService claims,
                              AdminReturnService returns, GuestOrderService guests, CustomerSessionService sessions, AdminInventoryService inventory,
                              BenefitJobs benefitJobs, AdminPromotionService promos, AdminBenefitService coupons, AdminOrderQueryService orderQuery,
-                             AdminCustomerService customers, AgentService agents, CryptoService crypto) {
+                             AdminCustomerService customers, AgentService agents, CryptoService crypto, PartnerService partnerService,
+                             PurchaseOrderService purchases) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.clock = clock;
@@ -137,6 +144,8 @@ public class DemoHistorySeeder {
         this.customers = customers;
         this.agents = agents;
         this.crypto = crypto;
+        this.partnerService = partnerService;
+        this.purchases = purchases;
     }
 
     // ------------------------------------------------------------------ 일정표
@@ -233,6 +242,12 @@ public class DemoHistorySeeder {
             SeedGate.set(false);
         }
         try {
+            draftToday();
+        } catch (RuntimeException ex) {
+            failures.merge("작성 중 발주", 1, Integer::sum);
+            log.warn("[데모 운영 기록] 오늘 작성 중 발주 만들기 실패: {}", ex.getMessage());
+        }
+        try {
             launchAgentToday();
         } catch (RuntimeException ex) {
             failures.merge("AI 에이전트", 1, Integer::sum);
@@ -309,7 +324,9 @@ public class DemoHistorySeeder {
             }
             // 새벽 3시: 자동 구매 확정(배송 완료 7일) + 적립금·쿠폰 만료
             at(day.atTime(3, 0), "새벽 정기 작업", this::nightly);
-            if (day.getDayOfWeek() == DayOfWeek.MONDAY) at(day.atTime(9, 30), "입고", this::restock);
+            // 주간 재주문: 목요일 오후 발주서(재고 3개 이하) → 거래처 확인 → 다음 주 월요일 오전 입고
+            if (day.getDayOfWeek() == DayOfWeek.THURSDAY) at(day.atTime(15, r.nextInt(30)), "발주", this::placePurchaseOrders);
+            if (day.getDayOfWeek() == DayOfWeek.MONDAY) at(day.atTime(10, r.nextInt(40)), "발주 입고", this::receivePurchaseOrders);
             boolean weekday = day.getDayOfWeek().getValue() <= 5;
             if (weekday) {
                 // 평일 관리자 접속: 오전·오후 두 번 (세션은 최대 8시간, AD-25). 개인정보 열람은 이 세션에서
@@ -588,22 +605,119 @@ public class DemoHistorySeeder {
     }
 
     /** 월요일 아침: 남은 재고가 3개 이하인 SKU를 10개씩 입고 (물류센터별로 한 번에) */
-    private void restock() {
-        Map<Long, List<AdminInventoryService.ReceiptLine>> byLocation = new HashMap<>();
-        for (var row : jdbc.sql("""
-                SELECT b.stock_location_id, b.sku_id FROM stock_balance b JOIN sku k ON k.sku_id = b.sku_id
-                 WHERE b.grade_type = 'STOCK_GRADE.NORMAL' AND k.status = 'SALE_STATUS.ON_SALE'
-                 GROUP BY b.stock_location_id, b.sku_id HAVING SUM(b.on_hand_quantity - b.reserved_quantity) <= 3""").query().listOfRows()) {
-            byLocation.computeIfAbsent(((Number) row.get("stock_location_id")).longValue(), k -> new ArrayList<>())
-                    .add(new AdminInventoryService.ReceiptLine(((Number) row.get("sku_id")).longValue(), 10, 0));
+    /** 1월 2일: 거래처 3곳 등록 (발주 상대 공장·공급사) */
+    private void registerPartners() {
+        for (DemoPartners.Partner p : DemoPartners.ALL) {
+            long id = jdbc.sql("SELECT partner_id FROM partner WHERE business_no = ?").param(p.businessNo()).query(Long.class).optional()
+                    .orElseGet(() -> partnerService.create(admin, new PartnerService.PartnerForm(p.name(), p.businessNo(), p.phone(), p.email())));
+            partnerIds.put(p.name(), id);
         }
-        for (var e : byLocation.entrySet()) inventory.receive(admin, e.getKey(), e.getValue(), "정기 입고 (주간 재주문)");
+    }
+
+    /**
+     * 목요일: 판매 가능 3개 이하이고 이미 들어올 발주가 없는 SKU → 대분류별 거래처에 발주서 (추천 수량·단가 = 정가 40%).
+     * 입고 예정 = 다음 주 월요일. 1~3시간 뒤 거래처가 확인하면 확정
+     */
+    private void placePurchaseOrders() {
+        if (partnerIds.isEmpty()) return;
+        LocalDate today = jdbc.sql("SELECT CURDATE()").query(LocalDate.class).single();
+        LocalDate monday = today.plusDays(8 - today.getDayOfWeek().getValue());
+        Map<String, List<Long>> byPartner = new java.util.LinkedHashMap<>();
+        Map<Long, Long> locationBySku = new HashMap<>();
+        for (var row : jdbc.sql("""
+                SELECT b.sku_id, MIN(b.stock_location_id) AS loc, COALESCE(tc.category_code, c.category_code) AS top
+                  FROM stock_balance b JOIN stock_location l ON l.stock_location_id = b.stock_location_id AND l.is_sellable = 1
+                  JOIN sku k ON k.sku_id = b.sku_id JOIN product p ON p.product_id = k.product_id
+                  JOIN category c ON c.category_id = p.category_id LEFT JOIN category tc ON tc.category_id = c.parent_category_id
+                 WHERE b.grade_type = 'STOCK_GRADE.NORMAL' AND k.status = 'SALE_STATUS.ON_SALE'
+                   AND NOT EXISTS (SELECT 1 FROM purchase_order_item poi JOIN purchase_order po ON po.purchase_order_id = poi.purchase_order_id
+                                    WHERE poi.sku_id = k.sku_id AND po.status IN ('PURCHASE_ORDER_STATUS.DRAFT', 'PURCHASE_ORDER_STATUS.CONFIRMED',
+                                                                                  'PURCHASE_ORDER_STATUS.PARTIAL_RECEIVED'))
+                 GROUP BY b.sku_id, top HAVING SUM(b.on_hand_quantity - b.reserved_quantity) <= 3""").query().listOfRows()) {
+            long sku = ((Number) row.get("sku_id")).longValue();
+            locationBySku.put(sku, ((Number) row.get("loc")).longValue());
+            byPartner.computeIfAbsent(DemoPartners.forTop((String) row.get("top")).name(), k -> new ArrayList<>()).add(sku);
+        }
+        for (var e : byPartner.entrySet()) {
+            List<PurchaseOrderService.ItemForm> items = new ArrayList<>();
+            for (var sg : purchases.suggest(admin, e.getValue())) {
+                long price = sg.suggestedUnitPrice() > 0 ? sg.suggestedUnitPrice() : 20_000;
+                items.add(new PurchaseOrderService.ItemForm(sg.skuId(), Math.min(sg.suggestedQty(), 40), price, monday));
+            }
+            if (items.isEmpty()) continue;
+            String no = purchases.create(admin, new PurchaseOrderService.OrderForm(partnerIds.get(e.getKey()), locationBySku.get(e.getValue().get(0)),
+                    "주간 재주문 (판매 가능 3개 이하)", items));
+            LocalDateTime now = jdbc.sql("SELECT NOW()").query(LocalDateTime.class).single();
+            at(now.plusMinutes(60 + r.nextInt(120)), "발주 확정", () -> purchases.confirm(admin, no));
+        }
+    }
+
+    /**
+     * 월요일: 들어올 날이 된 발주 입고 (물류 담당 = 관리자2). 대부분 전량, 가끔 1개 불량,
+     * 가끔 공장 지연으로 절반만 → 남은 날짜를 다음 주로 미루고(사유), 그다음 주에 나머지를 받거나 잔량 마감
+     */
+    private void receivePurchaseOrders() {
+        LocalDate today = jdbc.sql("SELECT CURDATE()").query(LocalDate.class).single();
+        int invoice = 0;
+        for (String no : jdbc.sql("""
+                SELECT o.purchase_order_no FROM purchase_order o
+                 WHERE o.status IN ('PURCHASE_ORDER_STATUS.CONFIRMED', 'PURCHASE_ORDER_STATUS.PARTIAL_RECEIVED')
+                   AND EXISTS (SELECT 1 FROM purchase_order_item i WHERE i.purchase_order_id = o.purchase_order_id AND i.expected_receipt_date <= ?
+                                  AND i.status IN ('PURCHASE_ORDER_ITEM_STATUS.WAITING', 'PURCHASE_ORDER_ITEM_STATUS.PARTIAL_RECEIVED'))
+                 ORDER BY o.purchase_order_no""").param(today).query(String.class).list()) {
+            var d = purchases.detail(admin, no);
+            var open = d.items().stream().filter(i -> "WAITING".equals(i.status()) || "PARTIAL_RECEIVED".equals(i.status())).toList();
+            String inv = "TS-" + today.toString().replace("-", "") + "-" + (++invoice);
+            double x = r.nextDouble();
+            if ("PARTIAL_RECEIVED".equals(d.status()) && x < 0.3) {
+                purchases.close(admin, no, "잔량 생산 중단 (원단 단종). 남은 수량은 받지 않기로 거래처와 합의");
+                continue;
+            }
+            boolean half = "CONFIRMED".equals(d.status()) && x < 0.08;
+            List<PurchaseOrderService.ReceiveLine> lines = new ArrayList<>();
+            boolean defectDone = false;
+            for (var i : open) {
+                int remain = i.orderQty() - i.receivedQty();
+                int qty = half ? Math.max(1, remain / 2) : remain;
+                int defect = !defectDone && !half && qty >= 2 && x >= 0.08 && x < 0.2 ? 1 : 0;
+                if (defect > 0) defectDone = true;
+                lines.add(new PurchaseOrderService.ReceiveLine(i.seq(), qty - defect, defect));
+            }
+            purchases.receive(admin2, no, inv, defectDone ? "검수 중 오염 1개 발견 → 불량 보관" : null, lines);
+            if (half) {
+                for (var i : open) {
+                    purchases.changeExpectedDate(admin, no, i.seq(), today.plusDays(7), "공장 생산 지연 (나머지는 다음 주 입고)");
+                }
+            }
+        }
+    }
+
+    /** 오늘: 다음 시즌 추가 생산을 검토하는 작성 중 발주서 1장 (지난 30일 많이 팔린 니트·아우터 3개) */
+    private void draftToday() {
+        tx.executeWithoutResult(s -> {
+            DemoPartners.Partner knit = DemoPartners.ALL.get(0);
+            Long pid = partnerIds.get(knit.name());
+            if (pid == null) return;
+            List<Long> top = jdbc.sql("""
+                    SELECT oi.sku_id FROM order_item oi JOIN orders o ON o.order_id = oi.order_id JOIN sku k ON k.sku_id = oi.sku_id
+                      JOIN product p ON p.product_id = k.product_id JOIN category c ON c.category_id = p.category_id
+                      LEFT JOIN category tc ON tc.category_id = c.parent_category_id
+                     WHERE o.paid_at >= NOW() - INTERVAL 30 DAY AND COALESCE(tc.category_code, c.category_code) IN ('KNIT', 'OUTER')
+                     GROUP BY oi.sku_id ORDER BY COUNT(*) DESC LIMIT 3""").query(Long.class).list();
+            if (top.isEmpty()) return;
+            long loc = jdbc.sql("SELECT stock_location_id FROM stock_location WHERE is_sellable = 1 ORDER BY stock_location_id LIMIT 1").query(Long.class).single();
+            LocalDate due = jdbc.sql("SELECT CURDATE()").query(LocalDate.class).single().plusDays(21);
+            List<PurchaseOrderService.ItemForm> items = new ArrayList<>();
+            for (var sg : purchases.suggest(admin, top)) items.add(new PurchaseOrderService.ItemForm(sg.skuId(), 30, sg.suggestedUnitPrice(), due));
+            purchases.create(admin, new PurchaseOrderService.OrderForm(pid, loc, "겨울 인기 상품 추가 생산 검토 중 (수량 확정 전)", items));
+        });
     }
 
     // ------------------------------------------------------------------ 운영 일: 행사·쿠폰·관리자·재고·에이전트
 
     /** 1년 동안의 할인 행사와 쿠폰 정책 (만드는 날 = 시작 며칠 전) */
     private void planOperations() {
+        at(LocalDateTime.of(2026, 1, 2, 10, 0), "거래처 등록", this::registerPartners);
         promotion(LocalDateTime.of(2026, 1, 5, 10, 0), "OPEN-KNIT-2026", "오픈 기념 니트 15%", "쇼핑몰 오픈 기념 니트 전 상품 15% 할인", "ALL", 15, "KNIT",
                 LocalDateTime.of(2026, 1, 7, 0, 0), LocalDateTime.of(2026, 2, 1, 0, 0));
         promotion(LocalDateTime.of(2026, 2, 26, 14, 0), "SPRING-SHIRT-2026", "봄 셔츠 10%", "봄맞이 셔츠 10% 할인", "ALL", 10, "SHIRT",

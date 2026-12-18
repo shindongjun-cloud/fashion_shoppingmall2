@@ -100,6 +100,7 @@ public class DemoDataRunner implements ApplicationRunner {
         seedSignupCoupon();   // 고객보다 먼저: 1월 1일부터 가입하면 쿠폰을 받게
         seedCustomers();
         seedPromotions();
+        seedPartners();
         touchUpDemoData();
         seedHistory();        // 1년 운영 기록 (리뷰 포함)
         seedReviews();        // 리뷰가 하나도 없을 때만
@@ -257,6 +258,23 @@ public class DemoDataRunner implements ApplicationRunner {
      * 데모 할인 행사 2개 (행사가 하나도 없을 때만, shop.demo.promotions = true일 때만): 상품 목록·상세·주문에서 할인 가격을 바로 보려고.
      * 확정은 행사 서비스와 같은 규칙(T20 겹침·고정)을 DB 트리거가 지켜요. 작성 = 관리자1 (할인율 50% 이하라 승인 없이 확정)
      */
+    /**
+     * 데모 거래처 3곳 (거래처가 하나도 없을 때만). 1년 운영 기록을 만들 새 DB면 기록 안에서 1월 2일에 등록해요(DemoHistorySeeder).
+     * 이미 있는 DB(발주 기능 전에 만든 DB)에도 켤 때 한 번 들어가요
+     */
+    private void seedPartners() {
+        if (jdbc.sql("SELECT COUNT(*) FROM partner").query(Long.class).single() > 0) return;
+        if (historySeeder != null && demoHistory && jdbc.sql("SELECT COUNT(*) FROM orders").query(Long.class).single() == 0) return;
+        var staff = jdbc.sql("SELECT admin_id FROM admin WHERE admin_type = 'ADMIN_TYPE.STAFF' ORDER BY admin_id LIMIT 1").query(Long.class).list();
+        if (staff.isEmpty()) return;
+        String by = "ADMIN:" + staff.get(0);
+        for (DemoPartners.Partner p : DemoPartners.ALL) {
+            jdbc.sql("INSERT INTO partner (partner_name, business_no, main_phone, main_email, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?)")
+                    .params(p.name(), p.businessNo(), p.phone(), p.email(), by, by).update();
+        }
+        log.info("[데모] 거래처 3곳을 넣었어요");
+    }
+
     private void seedPromotions() {
         if (!demoPromotions) return;
         if (jdbc.sql("SELECT COUNT(*) FROM promotion").query(Long.class).single() > 0) return;

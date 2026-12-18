@@ -38,6 +38,16 @@ export async function csrfHeader(): Promise<Record<string, string>> {
   return token ? { 'X-XSRF-TOKEN': token } : {}
 }
 
+/** 고객 로그인이 서버에서 사라졌을 때(만료·로그아웃·DB 초기화) 화면 전체에 알리는 이벤트 이름 */
+export const SESSION_EXPIRED_EVENT = 'shop:session-expired'
+export const SESSION_EXPIRED_TEXT = '로그인 시간이 끝났어요. 다시 로그인해 주세요'
+
+/** 고객 요청이 401(로그인 없음)로 돌아오면: 로그인 상태를 비우라고 알리고, 쉬운 말 오류를 돌려줘요. 관리자 요청은 따로 처리해요 */
+export function customerSessionExpired(url: string): ApiError {
+  if (!url.startsWith('/api/admin')) window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+  return new ApiError([SESSION_EXPIRED_TEXT])
+}
+
 export async function postJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, {
     method: 'POST',
@@ -46,6 +56,8 @@ export async function postJson<T>(url: string, body: unknown): Promise<T> {
   })
   if (res.status === 204) return undefined as T
   const data = await res.json().catch(() => null)
+  // 로그인 실패처럼 서버가 이유를 적어 보낸 401은 그대로, 이유 없는 401(로그인이 사라짐)만 만료로 봐요
+  if (res.status === 401 && !data?.problems && !url.startsWith('/api/admin')) throw customerSessionExpired(url)
   if (!res.ok) {
     throw new ApiError(data?.problems ?? [res.status === 403 ? '요청이 막혔어요. 새로고침한 뒤 다시 해 주세요' : `서버 응답 ${res.status}`])
   }

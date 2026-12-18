@@ -1,11 +1,12 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
-import { Link, useOutletContext, useSearchParams } from 'react-router'
+import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import {
   ADJUST_LABEL, ADJUST_STATUS, ADJUST_TYPES, GRADE_LABEL, INVENTORY_EDIT_ROLES, adjustStock, approveAdjustment, cancelAdjustment,
   fetchAdjustments, fetchLocations, fetchSku, fetchStock, receiveStock, setSafetyStock,
   type AdjustmentRow, type Location, type SkuDetail, type StockPage, type StockRow,
 } from '../api/adminInventory'
+import { PURCHASE_ORDER_ROLES } from '../api/purchase'
 import { Pager } from './orderUi'
 import { shortDt } from './orderQuery'
 import type { AdminCtx } from './useAdmin'
@@ -30,6 +31,11 @@ export default function AdminInventoryPage() {
   const [open, setOpen] = useState<number | null>(null)
   const [locations, setLocations] = useState<Location[]>([])
   const [reload, setReload] = useState(0)
+  const [picked, setPicked] = useState<number[]>([])
+  const canOrder = !!me && PURCHASE_ORDER_ROLES.includes(me.roleCode)
+  const nav = useNavigate()
+  // 품절·품절 임박 화면에서만 골라서 바로 발주서로
+  const pickable = canOrder && (view === 'SOLD_OUT' || view === 'LOW')
   const key = params.toString()
 
   useEffect(() => { fetchLocations().then(setLocations, () => {}) }, [])
@@ -50,7 +56,12 @@ export default function AdminInventoryPage() {
     for (const [k, v] of Object.entries(next)) if (v === '' || (k === 'view' && v === 'ALL') || (k === 'page' && v === 1)) p.delete(k); else p.set(k, String(v))
     setParams(p)
     setOpen(null)
+    setPicked([])
   }
+  const pick = (id: number) => setPicked((x) => (x.includes(id) ? x.filter((v) => v !== id) : [...x, id]))
+  const pageIds = data?.items.filter((r) => r.skuStatus === 'ON_SALE').map((r) => r.skuId) ?? []
+  const allPicked = pageIds.length > 0 && pageIds.every((id) => picked.includes(id))
+  const cols = pickable ? 13 : 12
 
   return (
     <section>
@@ -75,22 +86,29 @@ export default function AdminInventoryPage() {
           </select>
           {data && <SafetyStock value={data.safetyStock} canEdit={me?.roleCode === 'SUPER'} onSaved={() => setReload((r) => r + 1)} />}
           {canEdit && <ReceiveForm locations={locations} onDone={() => setReload((r) => r + 1)} />}
+          {pickable && <button type="button" className="btn-dark" disabled={picked.length === 0}
+            onClick={() => nav(`/admin/purchase-orders/new?skus=${picked.join(',')}`)}>발주서 만들기{picked.length > 0 && ` (${picked.length})`}</button>}
         </div>
+        {pickable && <p className="admin-muted">발주할 SKU를 골라 [발주서 만들기]를 누르면 추천 수량·단가가 채워진 발주서로 가요. 입고 예정이 있으면 그만큼 덜 추천해요.</p>}
         {error && <p className="form-error">{error}</p>}
         <div className="admin-table-wrap">
           <table className="admin-table order-table">
             <thead>
               <tr>
+                {pickable && <th><input type="checkbox" checked={allPicked} aria-label="이 쪽 전부 고르기"
+                  onChange={() => setPicked(allPicked ? picked.filter((id) => !pageIds.includes(id)) : [...new Set([...picked, ...pageIds])])} /></th>}
                 <th>상품</th><th>SKU 코드</th><th>옵션</th><th>판매 상태</th>
                 <th className="num">실재고</th><th className="num">예약</th><th className="num">판매 가능</th>
-                <th className="num">검수 대기</th><th className="num">불량</th><th className="num">보류</th><th className="num">30일 판매</th>
+                <th className="num">검수 대기</th><th className="num">불량</th><th className="num">보류</th><th className="num">입고 예정</th><th className="num">30일 판매</th>
               </tr>
             </thead>
             <tbody>
-              {data && data.items.length === 0 && <tr><td colSpan={11} className="admin-empty">해당하는 재고가 없어요.</td></tr>}
+              {data && data.items.length === 0 && <tr><td colSpan={cols} className="admin-empty">해당하는 재고가 없어요.</td></tr>}
               {data?.items.map((r) => (
                 <Fragment key={r.skuId}>
                   <tr className={open === r.skuId ? 'row-open' : ''} style={{ cursor: 'pointer' }} onClick={() => setOpen(open === r.skuId ? null : r.skuId)}>
+                    {pickable && <td onClick={(e) => e.stopPropagation()}>{r.skuStatus === 'ON_SALE' &&
+                      <input type="checkbox" checked={picked.includes(r.skuId)} onChange={() => pick(r.skuId)} aria-label={`${r.skuCode} 고르기`} />}</td>}
                     <td><Link to={`/admin/products/${encodeURIComponent(r.productCode)}`} onClick={(e) => e.stopPropagation()}>{r.productName}</Link><br /><small className="admin-muted mono">{r.productCode}</small></td>
                     <td className="mono">{r.skuCode}</td>
                     <td>{r.colorName} / {r.sizeName}</td>
@@ -102,9 +120,10 @@ export default function AdminInventoryPage() {
                     <td className="num">{r.inspection || '-'}</td>
                     <td className="num">{r.defect || '-'}</td>
                     <td className="num">{r.hold || '-'}</td>
+                    <td className="num">{r.incoming > 0 ? <b className="num-blue" title="확정·부분 입고 발주에서 아직 안 들어온 수량">{r.incoming}</b> : '-'}</td>
                     <td className="num">{r.sold30d}</td>
                   </tr>
-                  {open === r.skuId && <tr className="work-row"><td colSpan={11}><SkuPanel skuId={r.skuId} canEdit={canEdit} locations={locations} onChanged={() => setReload((x) => x + 1)} /></td></tr>}
+                  {open === r.skuId && <tr className="work-row"><td colSpan={cols}><SkuPanel skuId={r.skuId} canEdit={canEdit} locations={locations} onChanged={() => setReload((x) => x + 1)} /></td></tr>}
                 </Fragment>
               ))}
             </tbody>
