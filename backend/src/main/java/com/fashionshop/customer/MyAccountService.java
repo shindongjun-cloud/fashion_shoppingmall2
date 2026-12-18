@@ -274,6 +274,7 @@ public class MyAccountService {
         if (a.zipCode() == null || !ZIP.matcher(a.zipCode()).matches()) problems.add("우편번호는 숫자 5자리예요");
         if (a.roadAddress() == null || a.roadAddress().isBlank()) problems.add("도로명 주소를 적어 주세요");
         if (a.detailAddress() == null || a.detailAddress().isBlank()) problems.add("상세 주소를 적어 주세요");
+        if (a.deliveryRequest() != null && a.deliveryRequest().strip().length() > com.fashionshop.order.OrderService.DELIVERY_REQUEST_MAX) problems.add(com.fashionshop.order.OrderService.DELIVERY_REQUEST_TOO_LONG);
         if (!problems.isEmpty()) throw new BusinessRuleException(problems);
         String by = "CUSTOMER:" + memberId;
         if (a.isDefault()) jdbc.sql("UPDATE member_address SET is_default = 0, updated_by = ? WHERE member_id = ? AND is_default = 1 AND address_seq <> ?")

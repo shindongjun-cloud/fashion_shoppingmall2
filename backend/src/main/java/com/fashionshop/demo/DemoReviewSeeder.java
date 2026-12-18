@@ -206,7 +206,7 @@ public class DemoReviewSeeder {
                 .orElseThrow(() -> new IllegalStateException("배송할 수 있는 주소가 없어요"));
         long amount = c.itemsTotal() + addr.shipping().total();
         var created = orders.create(pl.memberId(), new CreateRequest(UUID.randomUUID().toString(), addr.addressSeq(), c.purchaseTerms().termsId(),
-                true, amount, null, 0L, null), null, null);
+                true, amount, null, 0L, null, null), null, null);
         var started = payments.start(pl.memberId(), created.orderNo(), "CARD", true, null, null);
         var out = payments.confirm(pl.memberId(), DemoTossGateway.KEY_PREFIX + UUID.randomUUID(), started.pgOrderNo(), started.amount());
         if (out.result() != PaymentService.Result.PAID) throw new IllegalStateException("결제 실패: " + out.message());

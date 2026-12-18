@@ -4,6 +4,8 @@ import { ANONYMOUS, loadTossPayments, type TossPaymentsWidgets, type WidgetPayme
 import { ApiError } from '../api/auth'
 import { readGuestCart } from '../api/cart'
 import { formatPrice } from '../api/product'
+import DeliveryRequestSelect from '../components/DeliveryRequestSelect'
+import { formatPhone } from '../components/phone'
 import {
   createGuestOrder, failPayment, fetchGuestCheckout, GUEST_PAID_KEY, startPayment,
   type GuestCheckoutResponse, type GuestOrderForm,
@@ -89,7 +91,7 @@ export default function GuestCheckoutPage() {
   if (!data || !c || !shipping) return <p className="hint">불러오는 중…</p>
 
   const set = (k: keyof GuestOrderForm) => (e: React.ChangeEvent<HTMLInputElement>) => {
-    setF({ ...f, [k]: e.target.value })
+    setF({ ...f, [k]: k === 'ordererPhone' || k === 'recipientPhone' ? formatPhone(e.target.value) : e.target.value })
     requestKeyRef.current = crypto.randomUUID()
   }
   const form = sameAsOrderer ? { ...f, recipientName: f.ordererName, recipientPhone: f.ordererPhone } : f
@@ -168,7 +170,7 @@ export default function GuestCheckoutPage() {
           <div className="address-form">
             <div className="grid-2">
               <label>이름<input value={f.ordererName} onChange={set('ordererName')} autoComplete="name" maxLength={30} /></label>
-              <label>휴대폰<input value={f.ordererPhone} onChange={set('ordererPhone')} inputMode="tel" placeholder="010-0000-0000" autoComplete="tel" /></label>
+              <label>휴대폰<input value={f.ordererPhone} onChange={set('ordererPhone')} inputMode="tel" maxLength={13} placeholder="숫자만 입력해도 돼요" autoComplete="tel" /></label>
             </div>
             <label>이메일 <small className="muted">(주문 확인·배송 안내를 보내요)</small>
               <input type="email" value={f.ordererEmail} onChange={set('ordererEmail')} autoComplete="email" /></label>
@@ -185,7 +187,7 @@ export default function GuestCheckoutPage() {
             {!sameAsOrderer && (
               <div className="grid-2">
                 <label>받는 사람<input value={f.recipientName} onChange={set('recipientName')} maxLength={30} /></label>
-                <label>연락처<input value={f.recipientPhone} onChange={set('recipientPhone')} inputMode="tel" placeholder="010-0000-0000" /></label>
+                <label>연락처<input value={f.recipientPhone} onChange={set('recipientPhone')} inputMode="tel" maxLength={13} placeholder="숫자만 입력해도 돼요" /></label>
               </div>
             )}
             <div className="grid-2">
@@ -194,7 +196,9 @@ export default function GuestCheckoutPage() {
             </div>
             <label>도로명 주소<input value={f.roadAddress} onChange={set('roadAddress')} /></label>
             <label>상세 주소<input value={f.detailAddress} onChange={set('detailAddress')} placeholder="101동 202호" /></label>
-            <label>배송 요청 사항<input value={f.deliveryRequest} onChange={set('deliveryRequest')} placeholder="문 앞에 놓아 주세요" /></label>
+            <div className="field-label">배송 요청 사항
+              <DeliveryRequestSelect value={f.deliveryRequest} onChange={(v) => { setF({ ...f, deliveryRequest: v }); requestKeyRef.current = crypto.randomUUID() }} />
+            </div>
             {shipping.zoneType === 'JEJU' && <p className="warn">제주 추가 배송비 {formatPrice(shipping.surchargeFee)}</p>}
             {shipping.zoneType === 'REMOTE' && <p className="warn">도서산간 추가 배송비 {formatPrice(shipping.surchargeFee)}</p>}
             {!shipping.available && <p className="bad">배송할 수 없는 지역이에요</p>}

@@ -236,6 +236,31 @@ class OrderPaymentTest extends IntegrationTest {
     }
 
     @Test
+    void 주문서에서_고른_배송_요청이_그_주문에만_저장되고_안_보내면_주소록_요청을_쓴다() throws Exception {
+        Member m = member("06236");   // 주소록 요청: "문 앞"
+        m.b().post("/api/cart/items", "{\"skuCode\":\"" + sku + "\",\"quantity\":2}");
+        String base = "{\"addressSeq\":1,\"purchaseTermsId\":" + termsId(m.b()) + ",\"purchaseAgreed\":true,\"expectedAmount\":58000";
+
+        // 요청을 안 보내면(옛 화면·에이전트) 주소록 값
+        String first = createOrder(m, 58000, key());
+        assertThat(m.b().get("/api/orders/" + first).body()).contains("\"deliveryRequest\":\"문 앞\"");
+
+        // 100자가 넘으면 막아요 (전에는 길이 제한이 없었어요)
+        var tooLong = m.b().post("/api/orders", base + ",\"requestKey\":\"" + key() + "\",\"deliveryRequest\":\"" + "가".repeat(101) + "\"}");
+        assertThat(tooLong.body()).contains("100자까지");
+
+        // 목록에서 고른 요청은 이 주문에만. 주소록은 그대로
+        var picked = m.b().post("/api/orders", base + ",\"requestKey\":\"" + key() + "\",\"deliveryRequest\":\" 부재 시 경비실에 맡겨 주세요. \"}");
+        assertThat(picked.statusCode()).as(picked.body()).isEqualTo(200);
+        assertThat(m.b().get("/api/orders/" + field(picked.body(), "orderNo")).body()).contains("\"deliveryRequest\":\"부재 시 경비실에 맡겨 주세요.\"");
+        assertThat(m.b().get("/api/me/addresses").body()).contains("문 앞").doesNotContain("경비실");
+
+        // 빈 값 = 이번 주문은 요청 없음
+        var none = m.b().post("/api/orders", base + ",\"requestKey\":\"" + key() + "\",\"deliveryRequest\":\"\"}");
+        assertThat(m.b().get("/api/orders/" + field(none.body(), "orderNo")).body()).contains("\"deliveryRequest\":null");
+    }
+
+    @Test
     void 제주_배송비와_두_번_클릭_그리고_새_주문이_이전_결제_대기_주문을_대체한다() throws Exception {
         Member m = member("63100");   // 제주
         m.b().post("/api/cart/items", "{\"skuCode\":\"" + sku + "\",\"quantity\":1}");

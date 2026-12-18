@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import PhoneVerify from '../components/PhoneVerify'
+import DeliveryRequestSelect from '../components/DeliveryRequestSelect'
+import { formatPhone } from '../components/phone'
 import { fetchDemoStatus } from '../api/agentDemo'
 import { useAuth } from '../auth/AuthContext'
 import { ApiError } from '../api/auth'
@@ -97,7 +99,7 @@ export function AddressBox() {
   if (!list) return null
   const set = (k: keyof NewAddress, v: string) => setEdit((e) => (e ? { ...e, f: { ...e.f, [k]: v } } : e))
   const fields: [keyof NewAddress, string][] = [['alias', '이름(집·회사)'], ['recipientName', '받는 분'], ['recipientPhone', '연락처'], ['zipCode', '우편번호'],
-    ['roadAddress', '도로명 주소'], ['detailAddress', '상세 주소'], ['deliveryRequest', '배송 요청']]
+    ['roadAddress', '도로명 주소'], ['detailAddress', '상세 주소']]
   return (
     <section className="my-address">
       <h2>배송지 관리</h2>
@@ -124,8 +126,13 @@ export function AddressBox() {
       {edit && (
         <div className="claim-panel">
           {fields.map(([k, label]) => (
-            <label key={k} className="claim-field">{label}<input value={String(edit.f[k] ?? '')} onChange={(e) => set(k, e.target.value)} /></label>
+            <label key={k} className="claim-field">{label}
+              <input value={String(edit.f[k] ?? '')} {...(k === 'recipientPhone' ? { inputMode: 'tel' as const, maxLength: 13 } : {})}
+                     onChange={(e) => set(k, k === 'recipientPhone' ? formatPhone(e.target.value) : e.target.value)} /></label>
           ))}
+          <div className="claim-field">배송 요청
+            <DeliveryRequestSelect key={edit.seq} value={edit.f.deliveryRequest} onChange={(v) => set('deliveryRequest', v)} />
+          </div>
           <div className="row-buttons">
             <button type="button" className="btn-main" disabled={busy} onClick={() => run(async () => { setList(await updateAddress(edit.seq, edit.f)); setEdit(null); return '배송지를 고쳤어요' })}>저장</button>
             <button type="button" className="btn-sub" onClick={() => setEdit(null)}>닫기</button>

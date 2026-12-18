@@ -282,6 +282,7 @@ public class CustomerAccountService {
         if (a.zipCode() == null || !ZIP.matcher(a.zipCode()).matches()) problems.add("[C-40] 우편번호는 숫자 5자리예요");
         if (a.roadAddress() == null || a.roadAddress().isBlank()) problems.add("도로명 주소를 골라 주세요");
         if (a.detailAddress() == null || a.detailAddress().isBlank()) problems.add("상세 주소를 적어 주세요");
+        if (a.deliveryRequest() != null && a.deliveryRequest().strip().length() > com.fashionshop.order.OrderService.DELIVERY_REQUEST_MAX) problems.add(com.fashionshop.order.OrderService.DELIVERY_REQUEST_TOO_LONG);
         if (!problems.isEmpty()) throw new BusinessRuleException(problems);
 
         // 회원 행을 잠가서 두 탭에서 동시에 추가해도 순번·개수가 꼬이지 않게

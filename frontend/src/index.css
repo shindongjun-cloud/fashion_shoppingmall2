@@ -1277,3 +1277,12 @@ table.info th, table.info td { padding: 10px 12px; border: 1px solid #eee; }
   .my-wrap { padding: 0 0 40px; }
   .my-value small.muted { flex-basis: 100%; }
 }
+
+/* 배송 요청 사항 (목록 + 직접 입력) */
+.delivery-request { display: grid; gap: 6px; }
+.delivery-request select, .delivery-request input { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid #ccc; background: #fff; font: inherit; font-size: 0.95rem; }
+.delivery-request select:focus, .delivery-request input:focus { outline: 2px solid #222; outline-offset: -1px; }
+.delivery-request-custom { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+.checkout-request { margin-top: 10px; }
+.checkout-request > span { display: block; font-size: 0.85rem; margin-bottom: 4px; }
+.field-label { display: grid; gap: 4px; }

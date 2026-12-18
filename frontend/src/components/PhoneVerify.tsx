@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ApiError, sendPhoneCode, verifyPhone } from '../api/auth'
+import { formatPhone } from './phone'
 
 /**
  * 휴대폰 번호 + 인증번호(문자) 확인. 확인되면 onVerified(인증ID), 번호를 바꾸면 onVerified(null)로 다시 해야 해요.
@@ -48,7 +49,8 @@ export default function PhoneVerify({ phone, onPhone, verifiedId, onVerified, ch
       <span>휴대폰 번호</span>
       <div className="inline">
         <input type="tel" value={phone} autoComplete="tel" placeholder="010-1234-5678" disabled={verifiedId != null}
-               onChange={(e) => { onPhone(e.target.value); setSentId(null); setInfo(null); onVerified(null) }} />
+               inputMode="tel" maxLength={13}
+               onChange={(e) => { onPhone(formatPhone(e.target.value)); setSentId(null); setInfo(null); onVerified(null) }} />
         {verifiedId == null && (
           <button type="button" className="btn-sub" onClick={send} disabled={busy || !valid}>{sentId == null ? '인증번호 받기' : '다시 받기'}</button>
         )}

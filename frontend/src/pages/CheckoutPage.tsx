@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router'
 import { loadTossPayments, type TossPaymentsWidgets, type WidgetPaymentMethodWidget } from '@tosspayments/tosspayments-sdk'
 import { ApiError } from '../api/auth'
 import { formatPrice } from '../api/product'
+import DeliveryRequestSelect from '../components/DeliveryRequestSelect'
+import { formatPhone } from '../components/phone'
 import {
   addAddress, createOrder, failPayment, fetchCheckout, startPayment,
   type AddressOption, type CheckoutResponse, type NewAddress,
@@ -28,6 +30,8 @@ export default function CheckoutPage() {
   const [couponId, setCouponId] = useState<number | null>(null)
   const [shipCouponId, setShipCouponId] = useState<number | null>(null)
   const [pointText, setPointText] = useState('')
+  // 이번 주문의 배송 요청 (배송지마다 따로. 안 고치면 주소록에 저장된 요청)
+  const [requests, setRequests] = useState<Record<number, string>>({})
 
   const load = () =>
     fetchCheckout()
@@ -46,6 +50,7 @@ export default function CheckoutPage() {
 
   const c = data?.checkout
   const address = c?.addresses.find((a) => a.addressSeq === addressSeq) ?? null
+  const deliveryRequest = address ? requests[address.addressSeq] ?? address.deliveryRequest ?? '' : ''
   const shipping = address?.shipping
   const coupon = c?.benefits.coupons.find((x) => x.couponIssueId === couponId && x.usable) ?? null
   const couponDiscount = coupon?.discount ?? 0
@@ -101,7 +106,7 @@ export default function CheckoutPage() {
       const order = await createOrder({
         requestKey: requestKeyRef.current, addressSeq: address.addressSeq, purchaseTermsId: c.purchaseTerms.termsId,
         purchaseAgreed: agreed, expectedAmount: total, couponIssueId: coupon?.couponIssueId ?? null, pointUse,
-        shippingCouponIssueId: shippingDiscount > 0 ? shipCoupon?.couponIssueId ?? null : null,
+        shippingCouponIssueId: shippingDiscount > 0 ? shipCoupon?.couponIssueId ?? null : null, deliveryRequest: deliveryRequest.trim(),
       })
       const started = await startPayment(order.orderNo, selected.code, tossAgreed)
       pgOrderNo = started.pgOrderNo
@@ -170,6 +175,13 @@ export default function CheckoutPage() {
           {c.addresses.length > 0 && (
             <div className="address-options">
               {c.addresses.map((a) => <AddressRadio key={a.addressSeq} a={a} checked={a.addressSeq === addressSeq} onChange={() => chooseAddress(a.addressSeq)} />)}
+            </div>
+          )}
+          {address && (
+            <div className="checkout-request">
+              <span>배송 요청 사항</span>
+              <DeliveryRequestSelect key={address.addressSeq} value={deliveryRequest}
+                                     onChange={(v) => { setRequests((r) => ({ ...r, [address.addressSeq]: v })); requestKeyRef.current = crypto.randomUUID() }} />
             </div>
           )}
           <AddressForm first={c.addresses.length === 0} onAdded={(seq) => { chooseAddress(seq); load() }} />
@@ -269,7 +281,6 @@ function AddressRadio({ a, checked, onChange }: { a: AddressOption; checked: boo
         <strong>{a.alias ?? '배송지'}{a.isDefault && <em className="addr-badge">기본</em>}</strong>
         <span>{a.recipientName} · {a.recipientPhone}</span>
         <span>({a.zipCode}) {a.roadAddress} {a.detailAddress}</span>
-        {a.deliveryRequest && <span className="muted">요청: {a.deliveryRequest}</span>}
         {a.shipping.zoneType === 'JEJU' && <span className="warn">제주 추가 배송비 {formatPrice(a.shipping.surchargeFee)}</span>}
         {a.shipping.zoneType === 'REMOTE' && <span className="warn">도서산간 추가 배송비 {formatPrice(a.shipping.surchargeFee)}</span>}
         {!a.shipping.available && <span className="bad">배송할 수 없는 지역이에요</span>}
@@ -287,7 +298,7 @@ function AddressForm({ first, onAdded }: { first: boolean; onAdded: (seq: number
   const [problems, setProblems] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const set = (k: keyof NewAddress) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
+    setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : k === 'recipientPhone' ? formatPhone(e.target.value) : e.target.value })
 
   if (!open) return <button type="button" className="link" onClick={() => setOpen(true)}>+ 새 배송지 추가</button>
   return (
@@ -308,13 +319,15 @@ function AddressForm({ first, onAdded }: { first: boolean; onAdded: (seq: number
     }}>
       <div className="grid-2">
         <label>받는 사람<input value={f.recipientName} onChange={set('recipientName')} autoComplete="name" required /></label>
-        <label>연락처<input value={f.recipientPhone} onChange={set('recipientPhone')} inputMode="tel" placeholder="010-0000-0000" required /></label>
+        <label>연락처<input value={f.recipientPhone} onChange={set('recipientPhone')} inputMode="tel" maxLength={13} placeholder="숫자만 입력해도 돼요" required /></label>
         <label>우편번호<input value={f.zipCode} onChange={set('zipCode')} inputMode="numeric" maxLength={5} placeholder="5자리" required /></label>
         <label>별칭<input value={f.alias} onChange={set('alias')} placeholder="집, 회사" /></label>
       </div>
       <label>도로명 주소<input value={f.roadAddress} onChange={set('roadAddress')} required /></label>
       <label>상세 주소<input value={f.detailAddress} onChange={set('detailAddress')} placeholder="101동 202호" required /></label>
-      <label>배송 요청 사항<input value={f.deliveryRequest} onChange={set('deliveryRequest')} placeholder="문 앞에 놓아 주세요" /></label>
+      <div className="field-label">배송 요청 사항 (이 배송지에 저장)
+        <DeliveryRequestSelect value={f.deliveryRequest} onChange={(v) => setF({ ...f, deliveryRequest: v })} />
+      </div>
       <label className="check"><input type="checkbox" checked={f.isDefault} onChange={set('isDefault')} /> 기본 배송지로</label>
       {problems.length > 0 && <div className="form-error">{problems.map((p) => <p key={p}>{p}</p>)}</div>}
       <div className="row-buttons">

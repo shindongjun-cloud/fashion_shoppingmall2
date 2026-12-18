@@ -54,8 +54,9 @@ final class DemoAddresses {
     }
 
     private static final String[] ALIASES = {"집", "회사", "본가", "학교", "작업실"};
-    private static final String[] REQUESTS = {null, null, null, "문 앞에 놓아 주세요", "부재 시 경비실에 맡겨 주세요",
-            "배송 전 연락 부탁드려요", "택배함에 넣어 주세요", "파손 주의 부탁드려요"};
+    // 주문서 배송 요청 목록(DeliveryRequestSelect)과 같은 글자 + 직접 입력 예시 1개
+    private static final String[] REQUESTS = {null, null, null, "부재 시 문 앞에 놓아 주세요.", "부재 시 경비실에 맡겨 주세요.",
+            "배송 전에 미리 연락 바랍니다.", "택배함에 보관해 주세요.", "파손 주의 부탁드려요"};
     private static final String[] OTHER_RECIPIENTS = {"김영희", "이정민", "박서윤", "최지훈", "정다은", "강민호"};
 
     static AddressForm address(Random r, String ownerName, String ownerPhone, int index) {

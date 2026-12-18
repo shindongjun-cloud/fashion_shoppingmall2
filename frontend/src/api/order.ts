@@ -70,7 +70,7 @@ export const addAddress = (a: NewAddress) => postJson<{ addressSeq: number }>('/
 
 export type Created = { orderNo: string; amount: number; orderName: string; paymentExpiresAt: string }
 export const createOrder = (req: { requestKey: string; addressSeq: number; purchaseTermsId: number; purchaseAgreed: boolean; expectedAmount: number;
-  couponIssueId: number | null; pointUse: number; shippingCouponIssueId: number | null }) =>
+  couponIssueId: number | null; pointUse: number; shippingCouponIssueId: number | null; deliveryRequest: string }) =>
   postJson<Created>('/api/orders', req)
 
 export type Started = { pgOrderNo: string; orderName: string; amount: number; customerKey: string }

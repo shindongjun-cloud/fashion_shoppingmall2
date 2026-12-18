@@ -129,6 +129,7 @@ public class GuestOrderService {
         if (req.zipCode() == null || !ZIP.matcher(req.zipCode()).matches()) problems.add("우편번호는 숫자 5자리예요");
         if (trim(req.roadAddress()).isEmpty()) problems.add("도로명 주소를 적어 주세요");
         if (trim(req.detailAddress()).isEmpty()) problems.add("상세 주소를 적어 주세요");
+        if (trim(req.deliveryRequest()).length() > OrderService.DELIVERY_REQUEST_MAX) problems.add(OrderService.DELIVERY_REQUEST_TOO_LONG);
         if (!req.adultConfirmed()) problems.add("만 19세 이상만 주문할 수 있어요. 확인란에 체크해 주세요 (C-17)");
         if (!req.privacyAgreed()) problems.add("비회원 주문 개인정보 수집·이용에 동의해 주세요");
         if (!req.purchaseAgreed()) problems.add("구매 조건을 확인하고 동의해 주세요 (전자상거래법 8조)");

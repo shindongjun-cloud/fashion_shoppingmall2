@@ -36,7 +36,7 @@ cd frontend && npm run dev  # http://localhost:5173
 
 | 대상 | 명령 |
 | --- | --- |
-| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-18 기준 129개 통과) |
+| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-18 기준 130개 통과) |
 | 프론트 | `npx tsc -b`, `npm run lint`, `npm run build` |
 
 ## 데모 데이터와 DB

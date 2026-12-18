@@ -173,8 +173,12 @@ public class OrderService {
     // ================================================================ 주문 만들기
 
     public record CreateRequest(String requestKey, Integer addressSeq, Long purchaseTermsId, boolean purchaseAgreed, Long expectedAmount,
-                                Long couponIssueId, Long pointUse, Long shippingCouponIssueId) {
+                                Long couponIssueId, Long pointUse, Long shippingCouponIssueId, String deliveryRequest) {
     }
+
+    /** 배송 요청 사항 최대 글자 수 (택배 송장에 찍히는 칸이라 짧게) */
+    public static final int DELIVERY_REQUEST_MAX = 100;
+    public static final String DELIVERY_REQUEST_TOO_LONG = "배송 요청 사항은 " + DELIVERY_REQUEST_MAX + "자까지 적을 수 있어요";
 
     /** 주문을 만든 결과: 결제창에 넘길 값 */
     public record Created(String orderNo, long amount, String orderName, LocalDateTime paymentExpiresAt) {
@@ -203,8 +207,16 @@ public class OrderService {
         }
         Checkout c = checkout(memberId);
         if (!c.problems().isEmpty()) throw new BusinessRuleException(c.problems());
-        AddressOption addr = c.addresses().stream().filter(a -> req.addressSeq() != null && a.addressSeq() == req.addressSeq()).findFirst()
+        AddressOption picked = c.addresses().stream().filter(a -> req.addressSeq() != null && a.addressSeq() == req.addressSeq()).findFirst()
                 .orElseThrow(() -> new BusinessRuleException("배송지를 골라 주세요"));
+        // 배송 요청은 주문서에서 고른 값(빈 값 = 요청 없음). 보내지 않으면(null) 주소록에 저장된 요청을 써요
+        AddressOption addr = picked;
+        if (req.deliveryRequest() != null) {
+            String dr = req.deliveryRequest().strip();
+            if (dr.length() > DELIVERY_REQUEST_MAX) throw new BusinessRuleException(DELIVERY_REQUEST_TOO_LONG);
+            addr = new AddressOption(picked.addressSeq(), picked.alias(), picked.recipientName(), picked.recipientPhone(), picked.zipCode(),
+                    picked.roadAddress(), picked.detailAddress(), dr.isEmpty() ? null : dr, picked.isDefault(), picked.shipping());
+        }
         if (!addr.shipping().available()) throw new BusinessRuleException("이 주소는 배송할 수 없는 지역이에요");
 
         ShippingQuote ship = addr.shipping();

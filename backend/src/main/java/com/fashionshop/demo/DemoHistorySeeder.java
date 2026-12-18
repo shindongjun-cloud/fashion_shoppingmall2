@@ -356,7 +356,7 @@ public class DemoHistorySeeder {
         }
         long amount = c.itemsTotal() - discount - point + addr.shipping().total();
         var created = orders.create(m.id(), new CreateRequest(UUID.randomUUID().toString(), addr.addressSeq(), c.purchaseTerms().termsId(), true, amount,
-                coupon == null ? null : coupon.couponIssueId(), point, null), m.ip(), null);
+                coupon == null ? null : coupon.couponIssueId(), point, null, null), m.ip(), null);
         Flow f = new Flow(m.id(), false, r.nextDouble());
         f.orderNo = created.orderNo();
         pay(f, t);
