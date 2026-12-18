@@ -86,6 +86,8 @@ export const paymentStatus = (pgOrderNo: string) => getJson<PaymentOutcome>(`/ap
 
 export type OrderListItem = { orderNo: string; status: 'PAID' | 'PAID_CANCELED' | 'PENDING' | 'CANCELED' | 'EXPIRED'; orderedAt: string; orderName: string; finalAmount: number; itemCount: number }
 export const fetchOrders = () => getJson<OrderListItem[]>('/api/orders')
+export type MyOrderSummary = { pending: number; preparing: number; shipping: number; delivered: number; canceled: number; exchanged: number; returned: number; totalOrders: number }
+export const fetchMyOrderSummary = () => getJson<MyOrderSummary>('/api/me/order-summary')
 
 export type OrderLine = {
   skuCode: string

@@ -26,11 +26,19 @@ public class AdminAccountService {
     private final PasswordEncoder passwordEncoder;
     private final CryptoService crypto;
 
-    public AdminAccountService(JdbcClient jdbc, DbSession dbSession, PasswordEncoder passwordEncoder, CryptoService crypto) {
+    private final AdminLoginCodes codes;
+
+    public AdminAccountService(JdbcClient jdbc, DbSession dbSession, PasswordEncoder passwordEncoder, CryptoService crypto, AdminLoginCodes codes) {
+        this.codes = codes;
         this.jdbc = jdbc;
         this.dbSession = dbSession;
         this.passwordEncoder = passwordEncoder;
         this.crypto = crypto;
+    }
+
+    /** true = 데모 인증번호 로그인 (OTP 앱 없음) */
+    public boolean codeLogin() {
+        return codes.enabled();
     }
 
     /** 시스템 계정ID (자동 작업이 @admin_id로 써요) */
@@ -143,7 +151,14 @@ public class AdminAccountService {
             problems.add("[AD-23] 새 비밀번호는 임시 비밀번호와 달라야 해요");
         }
         Object secret = row.get("otp_secret_encrypted");
-        if (secret == null || !Totp.verifyOnce(jdbc, adminId, crypto.decrypt((byte[]) secret), otpCode, java.time.Instant.now())) {
+        if (codes.enabled()) {
+            // 데모(인증번호 로그인): OTP 앱 등록 없이 설정을 마쳐요. "사용" 직원은 OTP 비밀값 칸이 필수(AD-03)라 값만 만들어 둬요
+            if (secret == null) {
+                dbSession.set(DbSession.ADMIN_ID, adminId);
+                jdbc.sql("UPDATE admin SET otp_secret_encrypted = ?, updated_by = ? WHERE admin_id = ?")
+                        .params(crypto.encrypt(newOtpSecret()), "ADMIN:" + adminId, adminId).update();
+            }
+        } else if (secret == null || !Totp.verifyOnce(jdbc, adminId, crypto.decrypt((byte[]) secret), otpCode, java.time.Instant.now())) {
             problems.add("OTP 코드가 맞지 않아요. 앱에 보이는 6자리를 다시 입력해 주세요");
         }
         if (!agreePledge) problems.add("보안 서약에 동의해 주세요");
@@ -163,6 +178,29 @@ public class AdminAccountService {
                  WHERE admin_id = ?""").params(passwordEncoder.encode(newPassword), pledgeTermsId, by, adminId).update();
         jdbc.sql("UPDATE admin_session SET mfa_verified_at = NOW(3), last_activity_at = NOW(3), updated_by = ? WHERE admin_session_id = ?")
                 .params(by, adminSessionId).update();
+    }
+
+    /**
+     * 데모 전용(인증번호 로그인일 때만): 한 번도 로그인하지 않은 데모 관리자를 바로 "사용"으로.
+     * 비밀번호 = .env의 DEMO_ADMIN_PASSWORD, 보안 서약은 데모 관리자2가 대신 기록(감사 로그에 남아요). 실제 운영에서는 쓰지 않아요
+     */
+    @Transactional
+    public boolean activateDemoAdmin(long actorAdminId, long targetAdminId, String rawPassword) {
+        if (!codes.enabled()) return false;
+        long pledgeTermsId = jdbc.sql("""
+                SELECT terms_id FROM terms
+                 WHERE terms_type = 'TERMS_TYPE.ADMIN_PLEDGE' AND status = 'TERMS_STATUS.FINAL' AND start_at <= NOW(3)
+                 ORDER BY start_at DESC LIMIT 1""").query(Long.class).single();
+        dbSession.set(DbSession.ADMIN_ID, actorAdminId);
+        dbSession.set(DbSession.AUDIT_REASON, "데모: 인증번호 로그인으로 바로 사용");
+        String by = "ADMIN:" + actorAdminId;
+        return jdbc.sql("""
+                UPDATE admin SET password_hash = ?, password_changed_at = NOW(3), is_password_reset_required = 0, temp_password_expires_at = NULL,
+                       otp_secret_encrypted = COALESCE(otp_secret_encrypted, ?), otp_registered_at = COALESCE(otp_registered_at, NOW(3)),
+                       security_pledge_terms_id = ?, security_pledge_agreed_at = NOW(3), fail_count = 0, locked_at = NULL,
+                       status = 'ADMIN_STATUS.ACTIVE', updated_by = ?
+                 WHERE admin_id = ? AND admin_type = 'ADMIN_TYPE.STAFF' AND status = 'ADMIN_STATUS.REGISTERED' AND last_login_at IS NULL""")
+                .params(passwordEncoder.encode(rawPassword), crypto.encrypt(newOtpSecret()), pledgeTermsId, by, targetAdminId).update() == 1;
     }
 
     private String newOtpSecret() {

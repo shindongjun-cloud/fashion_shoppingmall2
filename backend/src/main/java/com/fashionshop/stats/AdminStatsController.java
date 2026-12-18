@@ -26,6 +26,22 @@ public class AdminStatsController {
         this.stats = stats;
     }
 
+    @GetMapping("/api/admin/stats/categories")
+    public List<AdminStatsService.CategoryRow> categories(@AuthenticationPrincipal ActiveAdmin a,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "20") int limit) {
+        return stats.categoryRank(a, from, to, limit);
+    }
+
+    @GetMapping("/api/admin/stats/claims")
+    public List<AdminStatsService.ClaimRankRow> claims(@AuthenticationPrincipal ActiveAdmin a,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "QTY") String by, @RequestParam(defaultValue = "20") int limit) {
+        return stats.claimRank(a, from, to, by, limit);
+    }
+
     @GetMapping("/api/admin/stats/today")
     public Today today(@AuthenticationPrincipal ActiveAdmin a) {
         return stats.today(a);

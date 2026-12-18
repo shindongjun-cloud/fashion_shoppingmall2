@@ -21,7 +21,6 @@ export default function OrdersPage() {
   if (!orders) return <p className="hint">불러오는 중…</p>
   return (
     <section className="orders">
-      <h1>주문 내역</h1>
       {orders.length === 0 ? (
         <div className="cart-empty"><p>주문한 상품이 없어요.</p><Link to="/" className="btn-sub">상품 보러 가기</Link></div>
       ) : (

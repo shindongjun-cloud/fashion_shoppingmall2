@@ -68,6 +68,12 @@ public class OrderController {
         return orders.myOrders(me.memberId());
     }
 
+    /** 마이 페이지 주문 처리 현황 */
+    @GetMapping("/api/me/order-summary")
+    public OrderService.MySummary summary(@AuthenticationPrincipal CustomerPrincipal me) {
+        return orders.mySummary(me.memberId());
+    }
+
     @GetMapping("/api/orders/{orderNo}")
     public OrderDetail detail(@AuthenticationPrincipal CustomerPrincipal me, @PathVariable String orderNo) {
         return orders.detail(me.memberId(), orderNo);

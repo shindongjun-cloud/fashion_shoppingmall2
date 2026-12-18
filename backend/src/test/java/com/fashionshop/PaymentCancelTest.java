@@ -230,5 +230,16 @@ class PaymentCancelTest extends AdminOrderTestBase {
         assertThat(new TestBrowser(port).get("/api/admin/payments/issues").statusCode()).isEqualTo(401);
         assertThat(admin.get("/api/admin/claims").body()).contains("\"claimType\":\"PAID_CANCEL\"");
         assertThat(new TestBrowser(port).get("/api/admin/claims").statusCode()).isEqualTo(401);
+
+        // 환불 관리 · 결제 취소 조회 (읽기 화면): 방금 취소한 주문이 보이고, 결제 키는 가려져요
+        var refunds = admin.get("/api/admin/refunds?keyword=" + no);
+        assertThat(refunds.statusCode()).as(refunds.body()).isEqualTo(200);
+        assertThat(refunds.body()).contains("\"orderNo\":\"" + no + "\"").contains("\"method\":\"결제 취소\"").contains("\"done\":1");
+        assertThat(admin.get("/api/admin/refunds?keyword=" + no + "&tab=BEFORE").body()).contains("\"total\":0");
+        var pc = admin.get("/api/admin/payment-cancels?keyword=" + no);
+        assertThat(pc.statusCode()).as(pc.body()).isEqualTo(200);
+        assertThat(pc.body()).contains("\"orderNo\":\"" + no + "\"").contains("\"total\":1").contains("…");
+        assertThat(new TestBrowser(port).get("/api/admin/refunds").statusCode()).isEqualTo(401);
+        assertThat(loggedInAdmin("MARKETING").get("/api/admin/refunds").statusCode()).isEqualTo(400);
     }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, Navigate } from 'react-router'
+import { Navigate } from 'react-router'
 import { ApiError } from '../api/auth'
 import { useAuth } from '../auth/AuthContext'
 import { SIZE_FEEL, deleteReview, fetchMyReviews, fetchWritable, writeReview, type MyReview, type Writable } from '../api/review'
@@ -24,8 +24,7 @@ export default function MyReviewsPage() {
 
   return (
     <div className="my-reviews">
-      <h1>내 리뷰</h1>
-      <p className="hint">글 리뷰 100P · 사진 리뷰 500P를 구매 확정 때 적립해 드려요. <Link to="/my">내 정보로</Link></p>
+      <p className="hint">글 리뷰 100P · 사진 리뷰 500P를 구매 확정 때 적립해 드려요.</p>
       {msg && <p className="welcome">{msg}</p>}
 
       <h2>쓸 수 있는 리뷰 ({writable.length})</h2>

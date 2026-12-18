@@ -3,187 +3,187 @@
  "colors": [
   {
    "code": "BK",
-   "name": "블랙",
+   "name": "Black",
    "hex": "#111111",
    "family": "블랙"
   },
   {
    "code": "WH",
-   "name": "화이트",
+   "name": "White",
    "hex": "#F5F5F5",
    "family": "화이트"
   },
   {
    "code": "IV",
-   "name": "아이보리",
+   "name": "Ivory",
    "hex": "#F2EBDD",
    "family": "화이트"
   },
   {
    "code": "GY",
-   "name": "그레이",
+   "name": "Grey",
    "hex": "#8E8E8E",
    "family": "그레이"
   },
   {
    "code": "CH",
-   "name": "차콜",
+   "name": "Charcoal",
    "hex": "#3C3C3C",
    "family": "그레이"
   },
   {
    "code": "NV",
-   "name": "네이비",
+   "name": "Navy",
    "hex": "#1F2A44",
    "family": "블루"
   },
   {
    "code": "BL",
-   "name": "블루",
+   "name": "Blue",
    "hex": "#2F5DA8",
    "family": "블루"
   },
   {
    "code": "SB",
-   "name": "스카이블루",
+   "name": "Sky Blue",
    "hex": "#8DB8E0",
    "family": "블루"
   },
   {
    "code": "DN",
-   "name": "데님",
+   "name": "Denim",
    "hex": "#3B5B85",
    "family": "블루"
   },
   {
    "code": "BE",
-   "name": "베이지",
+   "name": "Beige",
    "hex": "#D8C3A5",
    "family": "베이지"
   },
   {
    "code": "BR",
-   "name": "브라운",
+   "name": "Brown",
    "hex": "#6B4A2E",
    "family": "브라운"
   },
   {
    "code": "KH",
-   "name": "카키",
+   "name": "Khaki",
    "hex": "#8A7F55",
    "family": "그린"
   },
   {
    "code": "OL",
-   "name": "올리브",
+   "name": "Olive",
    "hex": "#556B2F",
    "family": "그린"
   },
   {
    "code": "GR",
-   "name": "그린",
+   "name": "Green",
    "hex": "#2E7D4F",
    "family": "그린"
   },
   {
    "code": "RD",
-   "name": "레드",
+   "name": "Red",
    "hex": "#B22222",
    "family": "레드"
   },
   {
    "code": "BU",
-   "name": "버건디",
+   "name": "Burgundy",
    "hex": "#6D1A2A",
    "family": "레드"
   },
   {
    "code": "YE",
-   "name": "옐로우",
+   "name": "Yellow",
    "hex": "#E8C547",
    "family": "옐로우"
   },
   {
    "code": "OR",
-   "name": "오렌지",
+   "name": "Orange",
    "hex": "#E07B2A",
    "family": "오렌지"
   },
   {
    "code": "PK",
-   "name": "핑크",
+   "name": "Pink",
    "hex": "#E8A0B4",
    "family": "핑크"
   },
   {
    "code": "PU",
-   "name": "퍼플",
+   "name": "Purple",
    "hex": "#6A4C93",
    "family": "퍼플"
   },
   {
    "code": "SV",
-   "name": "실버",
+   "name": "Silver",
    "hex": "#C0C0C0",
    "family": "메탈"
   },
   {
    "code": "GD",
-   "name": "골드",
+   "name": "Gold",
    "hex": "#C9A44C",
    "family": "메탈"
   },
   {
    "code": "CR",
-   "name": "크림",
+   "name": "Cream",
    "hex": "#EFE6BE",
    "family": "옐로우"
   },
   {
    "code": "CM",
-   "name": "카멜",
+   "name": "Camel",
    "hex": "#B5884F",
    "family": "브라운"
   },
   {
    "code": "MT",
-   "name": "민트",
+   "name": "Mint",
    "hex": "#B9DCCB",
    "family": "그린"
   },
   {
    "code": "LM",
-   "name": "라임",
+   "name": "Lime",
    "hex": "#CFE39A",
    "family": "그린"
   },
   {
    "code": "SG",
-   "name": "세이지",
+   "name": "Sage",
    "hex": "#9DAA82",
    "family": "그린"
   },
   {
    "code": "LG",
-   "name": "라이트그레이",
+   "name": "Light Grey",
    "hex": "#CFCFCB",
    "family": "그레이"
   },
   {
    "code": "TQ",
-   "name": "터쿼이즈",
+   "name": "Turquoise",
    "hex": "#1A9AA6",
    "family": "블루"
   },
   {
    "code": "CO",
-   "name": "코랄",
+   "name": "Coral",
    "hex": "#F07A62",
    "family": "오렌지"
   },
   {
    "code": "LV",
-   "name": "라벤더",
+   "name": "Lavender",
    "hex": "#8C86D8",
    "family": "퍼플"
   }
@@ -195,7 +195,7 @@
    "children": [
     {
      "code": "OUTER-CT",
-     "name": "코트",
+     "name": "Coat",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "FW",
@@ -358,7 +358,7 @@
     },
     {
      "code": "OUTER-JK",
-     "name": "재킷·블루종",
+     "name": "Jacket & Blouson",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "FW",
@@ -593,7 +593,7 @@
     },
     {
      "code": "OUTER-PD",
-     "name": "패딩·파카",
+     "name": "Padding & Parka",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "FW",
@@ -702,7 +702,7 @@
    "children": [
     {
      "code": "TOP-TE",
-     "name": "티셔츠",
+     "name": "T-Shirt",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "SS",
@@ -854,7 +854,7 @@
     },
     {
      "code": "TOP-SW",
-     "name": "스웨터",
+     "name": "Sweater",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "FW",
@@ -982,7 +982,7 @@
    "children": [
     {
      "code": "SHIRT-SH",
-     "name": "셔츠",
+     "name": "Shirt",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "FW",
@@ -1257,7 +1257,7 @@
    "children": [
     {
      "code": "KNIT-KN",
-     "name": "니트",
+     "name": "Knit",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "FW",
@@ -1445,7 +1445,7 @@
     },
     {
      "code": "KNIT-CD",
-     "name": "가디건",
+     "name": "Cardigan",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "FW",
@@ -1547,7 +1547,7 @@
     },
     {
      "code": "KNIT-TN",
-     "name": "터틀넥",
+     "name": "Turtleneck",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "FW",
@@ -1592,7 +1592,7 @@
     },
     {
      "code": "KNIT-PL",
-     "name": "폴로",
+     "name": "Polo",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "FW",
@@ -1707,7 +1707,7 @@
    "children": [
     {
      "code": "BOTTOM-SL",
-     "name": "슬랙스",
+     "name": "Slacks",
      "size": "BOTTOM",
      "notice": "CLOTHING",
      "season": "FW",
@@ -1841,7 +1841,7 @@
     },
     {
      "code": "BOTTOM-DN",
-     "name": "데님",
+     "name": "Denim",
      "size": "BOTTOM",
      "notice": "CLOTHING",
      "season": "FW",
@@ -2021,7 +2021,7 @@
     },
     {
      "code": "BOTTOM-PT",
-     "name": "팬츠",
+     "name": "Pants",
      "size": "BOTTOM",
      "notice": "CLOTHING",
      "season": "FW",
@@ -2298,7 +2298,7 @@
    "children": [
     {
      "code": "SETUP-ST",
-     "name": "셋업",
+     "name": "Set-Up",
      "size": "TOP",
      "notice": "CLOTHING",
      "season": "FW",
@@ -2388,7 +2388,7 @@
    "children": [
     {
      "code": "ACC-MF",
-     "name": "머플러",
+     "name": "Stole",
      "size": "FREE",
      "notice": "ACCESSORY",
      "season": "FW",
@@ -2476,7 +2476,7 @@
     },
     {
      "code": "ACC-CP",
-     "name": "모자",
+     "name": "Cap",
      "size": "FREE",
      "notice": "ACCESSORY",
      "season": null,
@@ -2519,7 +2519,7 @@
     },
     {
      "code": "ACC-BG",
-     "name": "가방",
+     "name": "Bag",
      "size": "FREE",
      "notice": "BAG",
      "season": null,
@@ -2689,7 +2689,7 @@
     },
     {
      "code": "ACC-BT",
-     "name": "벨트",
+     "name": "Belt",
      "size": "FREE",
      "notice": "ACCESSORY",
      "season": null,
@@ -2769,7 +2769,7 @@
     },
     {
      "code": "ACC-SK",
-     "name": "양말",
+     "name": "Socks",
      "size": "FREE",
      "notice": "CLOTHING",
      "season": null,
@@ -2846,7 +2846,7 @@
    "children": [
     {
      "code": "SHOES-SN",
-     "name": "스니커즈",
+     "name": "Sneakers",
      "size": "SHOES",
      "notice": "SHOES",
      "season": null,
@@ -2942,7 +2942,7 @@
     },
     {
      "code": "SHOES-BT",
-     "name": "부츠",
+     "name": "Boots",
      "size": "SHOES",
      "notice": "SHOES",
      "season": null,
@@ -2986,7 +2986,7 @@
     },
     {
      "code": "SHOES-DR",
-     "name": "구두·로퍼",
+     "name": "Lace-Up & Loafer",
      "size": "SHOES",
      "notice": "SHOES",
      "season": null,
@@ -3059,7 +3059,7 @@
     },
     {
      "code": "SHOES-SL",
-     "name": "뮬",
+     "name": "Mule",
      "size": "SHOES",
      "notice": "SHOES",
      "season": "SS",

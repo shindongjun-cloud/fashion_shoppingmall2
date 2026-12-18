@@ -63,7 +63,7 @@ export default function ProductListPage() {
       </div>
       {top && (
         <div className="chips">
-          <Link to={`/category/${top.code}`} className={!leaf ? 'on' : ''}>전체</Link>
+          <Link to={`/category/${top.code}`} className={!leaf ? 'on' : ''}>All</Link>
           {top.children.map((c) => (
             <Link key={c.code} to={`/category/${c.code}`} className={c.code === code ? 'on' : ''}>{c.name}</Link>
           ))}

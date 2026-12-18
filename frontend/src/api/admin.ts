@@ -26,6 +26,9 @@ export type CustomerRow = {
   joinedAt: string
   loginTypes: string | null
   privacyStatus: string
+  orders: number
+  paidTotal: number
+  point: number
 }
 
 export type PrivacyView = { memberId: number; name: string; birthDate: string; phone: string; email: string; accessId: number }
@@ -61,12 +64,55 @@ export async function getJson<T>(url: string): Promise<T> {
 
 export const adminLogin = (email: string, password: string, otp: string) =>
   postJson<{ stage: 'DONE' | 'SETUP' }>('/api/admin/login', { email, password, otp })
+/** 로그인 방식: OTP(앱) 또는 CODE(데모: 화면에 보이는 인증번호) */
+export type LoginOptions = { mode: 'OTP' | 'CODE'; demoEmail: string | null }
+export type CodeIssued = { needed: boolean; demoCode: string | null; expiresInSeconds: number }
+let loginOptions: Promise<LoginOptions> | null = null
+export const fetchLoginOptions = () => {
+  loginOptions ??= getJson<LoginOptions>('/api/admin/login-options').catch((e) => { loginOptions = null; throw e })
+  return loginOptions
+}
+export const requestLoginCode = (email: string, password: string) => postJson<CodeIssued>('/api/admin/login/code', { email, password })
+export const requestReverifyCode = () => postJson<CodeIssued>('/api/admin/reverify/code', {})
 export const adminLogout = () => postJson<void>('/api/admin/logout', {})
 export const fetchSetupInfo = () => getJson<SetupInfo>('/api/admin/setup')
 export const completeSetup = (newPassword: string, otp: string, agreePledge: boolean) =>
   postJson<void>('/api/admin/setup', { newPassword, otp, agreePledge })
-export const searchCustomers = (q: string, page: number) =>
-  getJson<Page<CustomerRow>>(`/api/admin/customers?q=${encodeURIComponent(q)}&page=${page}`)
+export type CustomerFilter = { q?: string; status?: string; loginType?: string; joinedFrom?: string; joinedTo?: string; sort?: string }
+const qs = (o: Record<string, string | number | undefined | null>) =>
+  Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&')
+export const searchCustomers = (q: string, page: number, f: CustomerFilter = {}) =>
+  getJson<Page<CustomerRow>>(`/api/admin/customers?${qs({ ...f, q, page })}`)
+
+// 고객 현황 · 주문 회원 조회 · 회원 접속 기록 (카페24 고객 관리 참고)
+export type MemberOverview = {
+  todayJoined: number; todayVisited: number; todayWithdrawn: number; monthJoined: number; monthVisited: number; monthWithdrawn: number
+  total: number; active: number; suspended: number; withdrawRequested: number
+  recent: { memberId: number; name: string | null; email: string | null; loginTypes: string | null; joinedAt: string }[]
+}
+export type OrderMemberRow = {
+  memberId: number; name: string | null; email: string | null; status: string; lastOrderAt: string; lastOrderNo: string
+  orders: number; paid: number; refunded: number; methods: string | null
+}
+export type LoginRow = { sessionId: number; memberId: number; name: string | null; email: string | null; loginType: string | null; ipMasked: string | null; at: string; status: string; remember: boolean }
+export const fetchMemberOverview = () => getJson<MemberOverview>('/api/admin/members/overview')
+export const fetchOrderMembers = (q: Record<string, string | number | undefined>) => getJson<Page<OrderMemberRow>>(`/api/admin/members/order-members?${qs(q)}`)
+export const fetchMemberLogins = (q: Record<string, string | number | undefined>) => getJson<Page<LoginRow>>(`/api/admin/members/logins?${qs(q)}`)
+
+// 환불 관리 · 결제 취소 조회
+export type RefundRow = {
+  refundNo: string; orderNo: string; ordererName: string | null; refundType: string; status: string; amount: number; pgCanceled: number
+  method: string; bankName: string | null; accountMasked: string | null; dueDate: string | null; delayDays: number
+  createdAt: string; completedAt: string | null; claimNo: string | null
+}
+export type RefundPage = { page: Page<RefundRow>; counts: { all: number; before: number; done: number; transfer: number; canceled: number } }
+export type CancelRow = {
+  paidAt: string | null; canceledAt: string; orderNo: string; ordererName: string | null; paymentKeyMasked: string | null; method: string | null
+  amount: number; reasonType: string; reason: string | null; status: string; requestedBy: string; refundNo: string | null
+}
+export const fetchRefunds = (q: Record<string, string | number | undefined>) => getJson<RefundPage>(`/api/admin/refunds?${qs(q)}`)
+export const fetchPaymentCancels = (q: Record<string, string | number | undefined>) => getJson<Page<CancelRow>>(`/api/admin/payment-cancels?${qs(q)}`)
+export { qs }
 export const viewPrivacy = (memberId: number, reasonType: string, reasonDetail: string, otp: string) =>
   postJson<PrivacyView>(`/api/admin/customers/${memberId}/privacy`, { reasonType, reasonDetail, otp: otp || null })
 export const fetchAccessLogs = (page: number) => getJson<Page<AccessLogRow>>(`/api/admin/privacy-logs?page=${page}`)

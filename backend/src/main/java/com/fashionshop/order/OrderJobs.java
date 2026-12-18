@@ -155,6 +155,7 @@ public class OrderJobs {
 
         @Scheduled(fixedDelay = 60_000, initialDelay = 30_000)
         void run() {
+            if (com.fashionshop.common.SeedGate.busy()) return;   // 데모 데이터를 만드는 중이면 건너뛰어요
             try {
                 int n = jobs.runOnce();
                 if (n > 0) log.info("결제 만료 주문 {}건 정리", n);

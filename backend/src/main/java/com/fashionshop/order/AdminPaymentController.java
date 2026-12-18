@@ -26,10 +26,31 @@ public class AdminPaymentController {
 
     private final AdminPaymentCancelService cancels;
     private final AdminClaimService claims;
+    private final AdminRefundQueryService refunds;
 
-    public AdminPaymentController(AdminPaymentCancelService cancels, AdminClaimService claims) {
+    public AdminPaymentController(AdminPaymentCancelService cancels, AdminClaimService claims, AdminRefundQueryService refunds) {
         this.cancels = cancels;
         this.claims = claims;
+        this.refunds = refunds;
+    }
+
+    /** 환불 관리 목록 (tab: ALL / BEFORE / DONE / TRANSFER / CANCELED) */
+    @GetMapping("/api/admin/refunds")
+    public AdminRefundQueryService.RefundPage refunds(@AuthenticationPrincipal ActiveAdmin admin,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "ALL") String tab, @RequestParam(defaultValue = "") String keyword,
+            @RequestParam(defaultValue = "1") int page) {
+        return refunds.refunds(admin, from, to, tab, keyword, page);
+    }
+
+    /** 결제 취소 조회 (토스 취소 1건 = 1줄) */
+    @GetMapping("/api/admin/payment-cancels")
+    public com.fashionshop.admin.AdminCustomerService.Page<AdminRefundQueryService.CancelRow> paymentCancels(@AuthenticationPrincipal ActiveAdmin admin,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "") String keyword, @RequestParam(defaultValue = "1") int page) {
+        return refunds.paymentCancels(admin, from, to, keyword, page);
     }
 
     /** 취소·환불 목록. keyword = 클레임번호·주문번호·환불번호 앞부분, 기간 = 클레임 접수일 */

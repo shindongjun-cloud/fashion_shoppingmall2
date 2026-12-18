@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../api/auth'
 import { STAFF_STATUS_LABEL, fetchStaff, reissueStaff, unlockStaff, type StaffRow } from '../api/staff'
+import ReverifyField from './ReverifyField'
 import { shortDt } from './orderQuery'
 
 type Action = { row: StaffRow; kind: 'UNLOCK' | 'REISSUE' }
@@ -81,7 +82,7 @@ function ActionDialog({ action, onClose, onDone }: {
       else { const r = await reissueStaff(action.row.adminId, reason.trim(), otp); onDone(`${action.row.name}의 비밀번호·OTP를 초기화했어요`, r) }
     } catch (e) {
       const m = e instanceof ApiError ? e.message : '처리하지 못했어요'
-      if (m.startsWith('OTP_REQUIRED')) { setNeedOtp(true); setError('OTP를 다시 입력해 주세요 (10분 동안 유지)') } else setError(m)
+      if (m.startsWith('OTP_REQUIRED')) { setNeedOtp(true); setError('다시 확인해 주세요 (10분 동안 유지)') } else setError(m)
     } finally { setBusy(false) }
   }
   return (
@@ -91,8 +92,7 @@ function ActionDialog({ action, onClose, onDone }: {
         <p className="admin-muted">{unlock ? '비밀번호·OTP는 그대로예요. 비밀번호를 잊었으면 초기화를 써요.'
           : '임시 비밀번호를 새로 만들고 OTP를 비워요. 그 직원의 로그인은 모두 끊겨요.'}</p>
         <label className="claim-field">사유<input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="예: 본인 확인 후 요청(전화)" /></label>
-        {needOtp && <label className="claim-field">내 OTP 6자리
-          <input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" /></label>}
+        {needOtp && <ReverifyField className="claim-field" label="내 OTP 6자리" value={otp} onChange={setOtp} />}
         {error && <div className="form-error"><p>{error}</p></div>}
         <div className="reason-dialog-actions">
           <button type="button" className="btn-dark" disabled={busy || !reason.trim() || (needOtp && otp.length !== 6)} onClick={submit}>{unlock ? '잠금 풀기' : '초기화'}</button>

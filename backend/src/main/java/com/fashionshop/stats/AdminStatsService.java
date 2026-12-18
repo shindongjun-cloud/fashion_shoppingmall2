@@ -162,6 +162,68 @@ public class AdminStatsService {
         return rows;
     }
 
+    // ================================================================ 판매 분류 순위 · 취소/반품 순위 (카페24 "상품 분석" 참고)
+
+    public record CategoryRow(int rank, long categoryId, String categoryName, long quantity, long amount) {
+    }
+
+    /** 기간 안에 결제된 물건을 상품 분류(가장 아래 분류)별로. 취소·반품된 물건은 빼요 */
+    @Transactional(readOnly = true)
+    public List<CategoryRow> categoryRank(ActiveAdmin admin, LocalDate from, LocalDate to, int limit) {
+        require(admin);
+        Range r = range(from, to, 366);
+        List<CategoryRow> rows = new ArrayList<>();
+        int[] rank = { 0 };
+        jdbc.sql("""
+                SELECT c.category_id, CONCAT(IFNULL(CONCAT(pc.category_name, ' > '), ''), c.category_name) AS name, COUNT(*) AS qty, SUM(oi.payment_amount) AS amount
+                  FROM order_item oi JOIN orders o ON o.order_id = oi.order_id JOIN product p ON p.product_id = oi.product_id
+                  JOIN category c ON c.category_id = p.category_id LEFT JOIN category pc ON pc.category_id = c.parent_category_id
+                 WHERE o.paid_at >= ? AND o.paid_at < ? + INTERVAL 1 DAY
+                   AND oi.status NOT IN ('ORDER_ITEM_STATUS.AWAITING_PAYMENT', 'ORDER_ITEM_STATUS.CANCELED', 'ORDER_ITEM_STATUS.RETURNED')
+                 GROUP BY c.category_id, pc.category_name, c.category_name ORDER BY qty DESC, amount DESC LIMIT ?""")
+                .params(r.from(), r.to(), Math.min(Math.max(limit, 1), 100)).query().listOfRows()
+                .forEach(m -> rows.add(new CategoryRow(++rank[0], num(m, "category_id"), (String) m.get("name"), num(m, "qty"), num(m, "amount"))));
+        return rows;
+    }
+
+    /** sold = 기간 안에 결제된 수, cancel·ret = 기간 안에 접수된 취소·반품 수(교환 제외), rate = (취소+반품) ÷ 판매 × 100 */
+    public record ClaimRankRow(int rank, String productCode, String productName, long sold, long canceled, long returned, double rate) {
+    }
+
+    /** @param by QTY(취소+반품 수 많은 순) / RATE(비율 높은 순, 판매 3개 이상만) */
+    @Transactional(readOnly = true)
+    public List<ClaimRankRow> claimRank(ActiveAdmin admin, LocalDate from, LocalDate to, String by, int limit) {
+        require(admin);
+        Range r = range(from, to, 366);
+        List<Map<String, Object>> raw = jdbc.sql("""
+                SELECT x.product_code, MAX(x.name) AS name, SUM(x.c) AS canceled, SUM(x.rt) AS returned,
+                       (SELECT COUNT(*) FROM order_item s JOIN orders so ON so.order_id = s.order_id JOIN product sp ON sp.product_id = s.product_id
+                         WHERE sp.product_code = x.product_code AND so.paid_at >= ? AND so.paid_at < ? + INTERVAL 1 DAY
+                           AND s.status <> 'ORDER_ITEM_STATUS.AWAITING_PAYMENT') AS sold
+                  FROM (SELECT p.product_code, oi.product_name AS name,
+                               ci.item_action_type = 'CLAIM_ITEM_ACTION_TYPE.CANCEL' AS c, ci.item_action_type = 'CLAIM_ITEM_ACTION_TYPE.RETURN' AS rt
+                          FROM claim_item ci JOIN claim cl ON cl.claim_id = ci.claim_id
+                          JOIN order_item oi ON oi.order_id = ci.order_id AND oi.order_item_seq = ci.order_item_seq
+                          JOIN product p ON p.product_id = oi.product_id
+                         WHERE cl.requested_at >= ? AND cl.requested_at < ? + INTERVAL 1 DAY
+                           AND ci.item_action_type IN ('CLAIM_ITEM_ACTION_TYPE.CANCEL', 'CLAIM_ITEM_ACTION_TYPE.RETURN')) x
+                 GROUP BY x.product_code""").params(r.from(), r.to(), r.from(), r.to()).query().listOfRows();
+        boolean rate = "RATE".equals(by);
+        List<ClaimRankRow> rows = new ArrayList<>();
+        raw.stream()
+                .map(m -> {
+                    long sold = num(m, "sold"), c = num(m, "canceled"), rt = num(m, "returned");
+                    double rt100 = sold == 0 ? 0 : Math.round((c + rt) * 1000.0 / sold) / 10.0;
+                    return new ClaimRankRow(0, (String) m.get("product_code"), (String) m.get("name"), sold, c, rt, rt100);
+                })
+                .filter(x -> !rate || x.sold() >= 3)
+                .sorted(rate ? java.util.Comparator.comparingDouble(ClaimRankRow::rate).reversed().thenComparing(ClaimRankRow::sold, java.util.Comparator.reverseOrder())
+                        : java.util.Comparator.comparingLong((ClaimRankRow x) -> x.canceled() + x.returned()).reversed().thenComparing(ClaimRankRow::rate, java.util.Comparator.reverseOrder()))
+                .limit(Math.min(Math.max(limit, 1), 100))
+                .forEach(x -> rows.add(new ClaimRankRow(rows.size() + 1, x.productCode(), x.productName(), x.sold(), x.canceled(), x.returned(), x.rate())));
+        return rows;
+    }
+
     // ================================================================ 구매액 상위 회원
 
     public record BuyerRow(int rank, long memberId, String name, String status, long orders, long paid, long refunded, long net, LocalDateTime lastPaidAt) {

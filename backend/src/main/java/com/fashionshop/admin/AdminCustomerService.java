@@ -39,7 +39,17 @@ public class AdminCustomerService {
     }
 
     public record CustomerRow(long memberId, String nameMasked, String emailMasked, String phoneMasked, String status,
-                              String statusName, LocalDateTime joinedAt, String loginTypes, String privacyStatus) {
+                              String statusName, LocalDateTime joinedAt, String loginTypes, String privacyStatus,
+                              long orders, long paidTotal, long point) {
+    }
+
+    /** 회원 정보 조회 검색 조건 (카페24 "회원 정보 조회" 참고. 설계에 있는 칸만: 상태·로그인 수단·가입일) */
+    public record CustomerFilter(String q, String status, String loginType, java.time.LocalDate joinedFrom, java.time.LocalDate joinedTo, String sort) {
+    }
+
+    @Transactional(readOnly = true)
+    public Page<CustomerRow> search(ActiveAdmin admin, String q, int page) {
+        return search(admin, new CustomerFilter(q, null, null, null, null, null), page);
     }
 
     public record Page<T>(List<T> items, int page, int pageSize, long total, int totalPages) {
@@ -50,11 +60,11 @@ public class AdminCustomerService {
      * 개인정보는 암호문이라 "홍" 같은 부분 검색은 못 해요(검색값은 전체가 같을 때만 맞아요).
      */
     @Transactional(readOnly = true)
-    public Page<CustomerRow> search(ActiveAdmin admin, String q, int page) {
+    public Page<CustomerRow> search(ActiveAdmin admin, CustomerFilter f, int page) {
         requireRole(admin);
         String where = "1 = 1";
         List<Object> params = new ArrayList<>();
-        String t = q == null ? "" : q.trim();
+        String t = f.q() == null ? "" : f.q().trim();
         if (!t.isEmpty()) {
             if (t.contains("@")) {
                 where = "p.email_hash = ?";
@@ -69,6 +79,30 @@ public class AdminCustomerService {
                 throw new BusinessRuleException("이메일 전체, 휴대폰 번호 전체 또는 회원번호로 찾아 주세요 (개인정보는 일부 글자로 찾을 수 없어요)");
             }
         }
+        if (f.status() != null && !f.status().isBlank()) {
+            if (!f.status().matches("[A-Z_]{1,40}")) throw new BusinessRuleException("회원 상태 값이 이상해요");
+            where += " AND m.status = ?";
+            params.add("MEMBER_STATUS." + f.status());
+        }
+        if (f.loginType() != null && !f.loginType().isBlank()) {
+            if (!f.loginType().matches("[A-Z_]{1,40}")) throw new BusinessRuleException("로그인 수단 값이 이상해요");
+            where += " AND EXISTS (SELECT 1 FROM login_method l WHERE l.member_id = m.member_id AND l.login_method_type = ?)";
+            params.add("LOGIN_METHOD_TYPE." + f.loginType());
+        }
+        if (f.joinedFrom() != null) {
+            where += " AND m.created_at >= ?";
+            params.add(f.joinedFrom());
+        }
+        if (f.joinedTo() != null) {
+            where += " AND m.created_at < ? + INTERVAL 1 DAY";
+            params.add(f.joinedTo());
+        }
+        String order = switch (f.sort() == null ? "" : f.sort()) {
+            case "JOINED_ASC" -> "m.created_at, m.member_id";
+            case "PAID_DESC" -> "paid_total DESC, m.member_id DESC";
+            case "ORDERS_DESC" -> "orders DESC, m.member_id DESC";
+            default -> "m.created_at DESC, m.member_id DESC";
+        };
         long total = jdbc.sql("SELECT COUNT(*) FROM member m JOIN customer_privacy p ON p.customer_id = m.member_id WHERE " + where)
                 .params(params).query(Long.class).single();
         int p = Math.max(1, page);
@@ -79,12 +113,16 @@ public class AdminCustomerService {
                 SELECT m.member_id, p.name_masked, p.email_masked, p.phone_masked, m.status,
                        (SELECT admin_code_name FROM common_code WHERE code_id = m.status) AS status_name, m.created_at,
                        (SELECT GROUP_CONCAT(REPLACE(l.login_method_type, 'LOGIN_METHOD_TYPE.', '') ORDER BY l.login_method_id SEPARATOR ', ')
-                          FROM login_method l WHERE l.member_id = m.member_id) AS login_types, p.status AS privacy_status
+                          FROM login_method l WHERE l.member_id = m.member_id) AS login_types, p.status AS privacy_status,
+                       (SELECT COUNT(*) FROM orders o WHERE o.customer_id = m.member_id AND o.paid_at IS NOT NULL) AS orders,
+                       (SELECT IFNULL(SUM(o.final_payment_amount), 0) FROM orders o WHERE o.customer_id = m.member_id AND o.paid_at IS NOT NULL) AS paid_total,
+                       IFNULL((SELECT b.balance_point FROM member_point_balance b WHERE b.member_id = m.member_id), 0) AS point
                   FROM member m JOIN customer_privacy p ON p.customer_id = m.member_id
-                 WHERE\s""" + where + " ORDER BY m.created_at DESC, m.member_id DESC LIMIT ? OFFSET ?")
+                 WHERE\s""" + where + " ORDER BY " + order + " LIMIT ? OFFSET ?")
                 .params(listParams)
                 .query((rs, i) -> new CustomerRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                        rs.getString(5), rs.getString(6), rs.getTimestamp(7).toLocalDateTime(), rs.getString(8), rs.getString(9)))
+                        rs.getString(5), rs.getString(6), rs.getTimestamp(7).toLocalDateTime(), rs.getString(8), rs.getString(9),
+                        rs.getLong(10), rs.getLong(11), rs.getLong(12)))
                 .list();
         return new Page<>(items, p, PAGE_SIZE, total, (int) Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE));
     }

@@ -121,6 +121,7 @@ public class GuestOrderController {
 
         @Scheduled(fixedDelay = 3_600_000, initialDelay = 120_000)
         void run() {
+            if (com.fashionshop.common.SeedGate.busy()) return;   // 데모 데이터를 만드는 중이면 건너뛰어요
             try {
                 int n = guests.purge(OrderJobs.BY);
                 if (n > 0) log.info("비회원 개인정보 {}명 파기", n);

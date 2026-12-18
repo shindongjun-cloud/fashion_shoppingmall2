@@ -56,6 +56,7 @@ public class WithdrawalJobs {
 
         @Scheduled(fixedDelay = 3_600_000, initialDelay = 90_000)
         void run() {
+            if (com.fashionshop.common.SeedGate.busy()) return;   // 데모 데이터를 만드는 중이면 건너뛰어요
             try {
                 int[] n = jobs.runOnce();
                 if (n[0] + n[1] > 0) log.info("탈퇴 보류→유예 {}건, 완료 {}건", n[0], n[1]);

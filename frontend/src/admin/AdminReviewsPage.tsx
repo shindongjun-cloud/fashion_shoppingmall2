@@ -15,6 +15,9 @@ const TABS = [
 ]
 
 // 리뷰 관리 (카페24 "게시물 관리 > 상품 리뷰" 참고): 상태 탭·별점·사진·검색, 답변, 숨김(공개한 기준 3가지)·숨김 해제
+// 리뷰 적립금 상태 (POINT_EARNING_STATUS)
+const POINT_STATUS: Record<string, string> = { PENDING: '적립 예정', CONFIRMED: '적립 확정', CANCELED: '적립 취소' }
+
 export default function AdminReviewsPage() {
   const { me } = useOutletContext<AdminCtx>()
   const canEdit = !!me && REVIEW_ADMIN_ROLES.includes(me.roleCode)
@@ -80,7 +83,7 @@ function ReviewCard({ r, canEdit, act }: { r: AdminReview; canEdit: boolean; act
         <Link to={`/admin/products/${encodeURIComponent(r.productCode)}`}>{r.productName}</Link>
         <small className="admin-muted">{r.option} · 사이즈 {SIZE_FEEL[r.sizeFeel]} · {r.memberName ?? '-'} #{r.memberId} · 주문 <span className="mono">{r.orderNo}</span> · {shortDt(r.createdAt)}{r.edited && ' (수정됨)'}</small>
         <span className={`ship-status review-${r.status.toLowerCase()}`}>{REVIEW_STATUS_LABEL[r.status]}{r.privateReason && ` · ${PRIVATE_REASON_LABEL[r.privateReason]}`}</span>
-        <small className="admin-muted">적립 {r.point}P {r.pointStatus ?? ''}</small>
+        <small className="admin-muted">적립 {r.point}P {POINT_STATUS[r.pointStatus ?? ''] ?? ''}</small>
       </header>
       {r.content && <p>{r.content}</p>}
       {r.images.length > 0 && <div className="review-images">{r.images.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" /></a>)}</div>}

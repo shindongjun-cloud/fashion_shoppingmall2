@@ -20,7 +20,7 @@ import com.fashionshop.common.error.BusinessRuleException;
 
 /**
  * 관리자 로그인 세션 (관리자 세션 테이블, docs/design/reduced/10-admin.md)
- * - 로그인 = 이메일 + 비밀번호 + OTP 6자리. 5번 틀리면 잠금(AD-09) → 최고 관리자가 풀어 줘요
+ * - 로그인 = 이메일 + 비밀번호 + OTP 6자리 (데모 프로필은 OTP 대신 화면에 보이는 인증번호, {@link AdminLoginCodes}). 5번 틀리면 잠금(AD-09) → 최고 관리자가 풀어 줘요
  * - 임시 비밀번호(등록 상태)로 들어오면 "첫 설정" 세션: 비밀번호 변경·OTP 등록·서약 전에는 다른 화면 불가(AD-73)
  * - 세션: 최대 8시간(AD-25), 30분 동안 아무것도 안 하면 만료
  * - 쿠키에는 토큰 원문, DB에는 검색값(HMAC)만
@@ -33,6 +33,7 @@ public class AdminSessionService {
     public static final int SESSION_HOURS = 8;
     public static final int IDLE_MINUTES = 30;
     private static final String WRONG = "이메일, 비밀번호 또는 OTP가 틀렸어요";
+    private static final String WRONG_CODE = "아이디, 비밀번호 또는 인증번호가 틀렸어요";
 
     public enum Stage { DONE, SETUP }
 
@@ -51,9 +52,11 @@ public class AdminSessionService {
     private final List<String> allowedIps;
     private final SecureRandom random = new SecureRandom();
     private final String dummyHash;
+    private final AdminLoginCodes codes;
 
     public AdminSessionService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder, DbSession dbSession,
-                               @Value("${shop.admin.allowed-ips:127.0.0.1,0:0:0:0:0:0:0:1,::1}") List<String> allowedIps) {
+                               @Value("${shop.admin.allowed-ips:127.0.0.1,0:0:0:0:0:0:0:1,::1}") List<String> allowedIps, AdminLoginCodes codes) {
+        this.codes = codes;
         this.jdbc = jdbc;
         this.crypto = crypto;
         this.passwordEncoder = passwordEncoder;
@@ -86,20 +89,12 @@ public class AdminSessionService {
         // 등록 상태(임시 비밀번호)는 아직 OTP가 없어서 비밀번호만 봐요
         dbSession.set(DbSession.ADMIN_ID, adminId);
         // 비밀번호가 맞을 때만 OTP 칸을 남겨요(재사용 방지, V32). 이미 쓴 코드는 틀린 것으로 봐요
-        boolean otpOk = registered || (r.get("otp_secret_encrypted") != null && (pwOk
+        boolean otpOk = registered || (codes.enabled()
+                ? pwOk && codes.verify(adminId, AdminLoginCodes.Purpose.LOGIN, otp)
+                : r.get("otp_secret_encrypted") != null && (pwOk
                 ? Totp.verifyOnce(jdbc, adminId, crypto.decrypt((byte[]) r.get("otp_secret_encrypted")), otp, Instant.now())
                 : Totp.verify(crypto.decrypt((byte[]) r.get("otp_secret_encrypted")), otp, Instant.now())));
-        if (!pwOk || !otpOk) {
-            int fails = ((Number) r.get("fail_count")).intValue() + 1;
-            boolean lock = fails >= FAIL_LIMIT && !registered;
-            jdbc.sql("""
-                    UPDATE admin SET fail_count = ?, status = IF(?, 'ADMIN_STATUS.LOCKED', status), locked_at = IF(?, NOW(3), locked_at),
-                           updated_by = 'SYSTEM' WHERE admin_id = ?""")
-                    .params(Math.min(fails, FAIL_LIMIT), lock, lock, adminId).update();
-            throw new BusinessRuleException(lock
-                    ? "[AD-09] " + FAIL_LIMIT + "번 틀려서 계정이 잠겼어요. 최고 관리자에게 잠금 해제를 요청해 주세요"
-                    : WRONG + " (" + Math.min(fails, FAIL_LIMIT) + "/" + FAIL_LIMIT + ")");
-        }
+        if (!pwOk || !otpOk) fail(adminId, ((Number) r.get("fail_count")).intValue(), registered);
         if (registered && !truthy(r.get("temp_alive"))) {
             throw new BusinessRuleException("[AD-15] 임시 비밀번호가 만료됐어요(발급 후 24시간). 최고 관리자에게 다시 발급받아 주세요");
         }
@@ -124,6 +119,61 @@ public class AdminSessionService {
         jdbc.sql("UPDATE admin SET fail_count = 0, last_login_at = IF(?, last_login_at, NOW(3)), updated_by = ? WHERE admin_id = ?")
                 .params(registered, by, adminId).update();
         return new LoginResult(adminId, token, registered ? Stage.SETUP : Stage.DONE);
+    }
+
+    /** 틀림 1번 기록 → 5번이면 잠금(AD-09). 항상 예외로 끝나요 */
+    private void fail(long adminId, int failCount, boolean registered) {
+        int fails = failCount + 1;
+        boolean lock = fails >= FAIL_LIMIT && !registered;
+        jdbc.sql("""
+                UPDATE admin SET fail_count = ?, status = IF(?, 'ADMIN_STATUS.LOCKED', status), locked_at = IF(?, NOW(3), locked_at),
+                       updated_by = 'SYSTEM' WHERE admin_id = ?""")
+                .params(Math.min(fails, FAIL_LIMIT), lock, lock, adminId).update();
+        throw new BusinessRuleException(lock
+                ? "[AD-09] " + FAIL_LIMIT + "번 틀려서 계정이 잠겼어요. 최고 관리자에게 잠금 해제를 요청해 주세요"
+                : (codes.enabled() ? WRONG_CODE : WRONG) + " (" + Math.min(fails, FAIL_LIMIT) + "/" + FAIL_LIMIT + ")");
+    }
+
+    /** 인증번호 받기 결과. needed = false면 임시 비밀번호(첫 설정) 로그인이라 번호 없이 들어가요. demoCode = 데모라 화면에 보여 줄 번호 */
+    public record CodeIssued(boolean needed, String demoCode, int expiresInSeconds) {
+    }
+
+    /** 데모 로그인 1단계: 이메일·비밀번호가 맞으면 인증번호 발급 (비밀번호가 틀리면 로그인 실패와 똑같이 세요) */
+    @Transactional(noRollbackFor = BusinessRuleException.class)
+    public CodeIssued requestLoginCode(String email, String password) {
+        if (!codes.enabled()) throw new BusinessRuleException("OTP 앱으로 로그인하는 서버예요");
+        String e = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+        var found = jdbc.sql("""
+                SELECT admin_id, password_hash, fail_count, status FROM admin
+                 WHERE login_email = ? AND admin_type = 'ADMIN_TYPE.STAFF' FOR UPDATE""").param(e).query().listOfRows().stream().findFirst();
+        if (found.isEmpty()) {
+            passwordEncoder.matches(password == null ? "" : password, dummyHash);
+            throw new BusinessRuleException(WRONG_CODE);
+        }
+        Map<String, Object> r = found.get();
+        long adminId = ((Number) r.get("admin_id")).longValue();
+        String status = (String) r.get("status");
+        if ("ADMIN_STATUS.LOCKED".equals(status)) {
+            throw new BusinessRuleException("[AD-09] " + FAIL_LIMIT + "번 틀려서 잠긴 계정이에요. 최고 관리자에게 잠금 해제를 요청해 주세요");
+        }
+        boolean registered = "ADMIN_STATUS.REGISTERED".equals(status);
+        boolean pwOk = password != null && r.get("password_hash") != null && passwordEncoder.matches(password, (String) r.get("password_hash"));
+        dbSession.set(DbSession.ADMIN_ID, adminId);
+        if (!pwOk) fail(adminId, ((Number) r.get("fail_count")).intValue(), registered);
+        if (registered) return new CodeIssued(false, null, 0);
+        if (!"ADMIN_STATUS.ACTIVE".equals(status)) throw new BusinessRuleException("사용할 수 없는 계정이에요 (정지 또는 퇴사)");
+        return new CodeIssued(true, codes.issue(adminId, AdminLoginCodes.Purpose.LOGIN), AdminLoginCodes.VALID_SECONDS);
+    }
+
+    /** 데모: 개인정보 보기 전 재인증용 인증번호 */
+    public CodeIssued requestReverifyCode(ActiveAdmin admin) {
+        if (!codes.enabled()) throw new BusinessRuleException("OTP 앱으로 확인하는 서버예요");
+        return new CodeIssued(true, codes.issue(admin.adminId(), AdminLoginCodes.Purpose.REVERIFY), AdminLoginCodes.VALID_SECONDS);
+    }
+
+    /** OTP 또는 CODE (화면이 입력 칸 이름을 고르려고) */
+    public String loginMode() {
+        return codes.enabled() ? "CODE" : "OTP";
     }
 
     /** 쿠키 토큰 → 살아 있는 관리자 세션. 30분 쉬었거나 8시간이 지났으면 만료로 바꾸고 비어 있어요 */
@@ -163,6 +213,14 @@ public class AdminSessionService {
     /** 개인정보 보기 전 재인증 (최근 10분 안에 OTP를 넣었어야 해요). 맞으면 세션의 마지막 2단계 인증 일시를 지금으로 */
     @Transactional
     public void reverify(ActiveAdmin admin, String otp) {
+        if (codes.enabled()) {
+            if (!codes.verify(admin.adminId(), AdminLoginCodes.Purpose.REVERIFY, otp)) {
+                throw new BusinessRuleException("인증번호가 맞지 않아요. [인증번호 받기]로 새 번호를 받아 주세요");
+            }
+            jdbc.sql("UPDATE admin_session SET mfa_verified_at = NOW(3), updated_by = ? WHERE admin_session_id = ?")
+                    .params("ADMIN:" + admin.adminId(), admin.sessionId()).update();
+            return;
+        }
         byte[] enc = jdbc.sql("SELECT otp_secret_encrypted FROM admin WHERE admin_id = ?").param(admin.adminId())
                 .query(byte[].class).single();
         if (enc == null || !Totp.verifyOnce(jdbc, admin.adminId(), crypto.decrypt(enc), otp, Instant.now())) {

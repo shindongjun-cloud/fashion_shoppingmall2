@@ -24,8 +24,12 @@ public class AdminCustomerController {
 
     @GetMapping("/api/admin/customers")
     public AdminCustomerService.Page<AdminCustomerService.CustomerRow> list(@AuthenticationPrincipal ActiveAdmin admin,
-            @RequestParam(defaultValue = "") String q, @RequestParam(defaultValue = "1") int page) {
-        return customers.search(admin, q, page);
+            @RequestParam(defaultValue = "") String q, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(required = false) String status, @RequestParam(required = false) String loginType,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate joinedFrom,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate joinedTo,
+            @RequestParam(required = false) String sort) {
+        return customers.search(admin, new AdminCustomerService.CustomerFilter(q, status, loginType, joinedFrom, joinedTo, sort), page);
     }
 
     public record ViewRequest(String reasonType, String reasonDetail, String otp) {

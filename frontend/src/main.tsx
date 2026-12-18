@@ -14,7 +14,10 @@ import CodeViewerPage from './pages/CodeViewerPage'
 import NotFoundPage from './pages/NotFoundPage'
 import SignupPage from './pages/SignupPage'
 import LoginPage from './pages/LoginPage'
-import MyPage from './pages/MyPage'
+import MyDashboard from './pages/my/MyDashboard'
+import MyShell from './pages/my/MyShell'
+import MyProfilePage from './pages/my/MyProfilePage'
+import { MyAddressPage, MyAgentsPage, MyCouponsPage, MyPointsPage } from './pages/my/MyBenefitPages'
 import CartPage from './pages/CartPage'
 import CheckoutPage from './pages/CheckoutPage'
 import GuestCheckoutPage from './pages/GuestCheckoutPage'
@@ -43,10 +46,15 @@ import AdminInventoryPage from './admin/AdminInventoryPage'
 import AdminCouponsPage from './admin/AdminCouponsPage'
 import AdminPromotionsPage from './admin/AdminPromotionsPage'
 import AdminPointsPage from './admin/AdminPointsPage'
+import AdminCustomerOverviewPage from './admin/AdminCustomerOverviewPage'
+import AdminOrderMembersPage from './admin/AdminOrderMembersPage'
+import AdminMemberLoginsPage from './admin/AdminMemberLoginsPage'
+import AdminRefundsPage from './admin/AdminRefundsPage'
 import AdminReviewsPage from './admin/AdminReviewsPage'
 import AdminStatsPage from './admin/AdminStatsPage'
 import AdminWithdrawalsPage from './admin/AdminWithdrawalsPage'
 import MyReviewsPage from './pages/MyReviewsPage'
+import { GuidePage, PrivacyPage, TermsPage } from './pages/PolicyPages'
 
 // 주소 → 화면
 const router = createBrowserRouter([
@@ -59,15 +67,23 @@ const router = createBrowserRouter([
       { path: '/products/:code', element: <ProductDetailPage /> },
       { path: '/signup', element: <SignupPage /> },
       { path: '/login', element: <LoginPage /> },
-      { path: '/my', element: <MyPage /> },
-      { path: '/my/reviews', element: <MyReviewsPage /> },
+      { path: '/my', element: <MyDashboard /> },
+      { path: '/my/profile', element: <MyProfilePage /> },
+      { path: '/my/points', element: <MyPointsPage /> },
+      { path: '/my/coupons', element: <MyCouponsPage /> },
+      { path: '/my/address', element: <MyAddressPage /> },
+      { path: '/my/agents', element: <MyAgentsPage /> },
+      { path: '/policy/terms', element: <TermsPage /> },
+      { path: '/policy/privacy', element: <PrivacyPage /> },
+      { path: '/policy/guide', element: <GuidePage /> },
+      { path: '/my/reviews', element: <MyShell en="REVIEW" title="내 리뷰"><MyReviewsPage /></MyShell> },
       { path: '/cart', element: <CartPage /> },
       { path: '/checkout', element: <CheckoutPage /> },
       { path: '/guest/checkout', element: <GuestCheckoutPage /> },   // 비회원 주문서
       { path: '/guest/lookup', element: <GuestLookupPage /> },       // 비회원 주문 조회
       { path: '/payment/success', element: <PaymentResultPage kind="success" /> },   // 토스 성공 주소
       { path: '/payment/fail', element: <PaymentResultPage kind="fail" /> },         // 토스 실패 주소
-      { path: '/orders', element: <OrdersPage /> },
+      { path: '/orders', element: <MyShell en="ORDER" title="주문 내역 조회"><OrdersPage /></MyShell> },
       { path: '/orders/:orderNo', element: <OrderDetailPage /> },
       { path: '/find-id', element: <FindAccountPage key="id" mode="id" /> },
       { path: '/password-reset', element: <FindAccountPage key="pw" mode="password" /> },
@@ -92,6 +108,7 @@ const router = createBrowserRouter([
       { path: 'orders/shipping', element: <AdminShippingPage /> },
       { path: 'payments', element: <AdminPaymentIssuesPage /> },
       { path: 'claims', element: <AdminClaimsPage /> },
+      { path: 'refunds', element: <AdminRefundsPage /> },
       { path: 'returns', element: <AdminReturnsPage key="RETURN" action="RETURN" /> },
       { path: 'exchanges', element: <AdminReturnsPage key="EXCHANGE" action="EXCHANGE" /> },
       { path: 'products', element: <AdminProductsPage /> },
@@ -105,6 +122,9 @@ const router = createBrowserRouter([
       { path: 'stats', element: <AdminStatsPage /> },
       { path: 'withdrawals', element: <AdminWithdrawalsPage /> },
       { path: 'customers', element: <AdminCustomersPage /> },
+      { path: 'customers/overview', element: <AdminCustomerOverviewPage /> },
+      { path: 'customers/order-members', element: <AdminOrderMembersPage /> },
+      { path: 'customers/logins', element: <AdminMemberLoginsPage /> },
       { path: 'privacy-logs', element: <AdminPrivacyLogsPage /> },
       { path: 'staff', element: <AdminStaffPage /> },
       { path: 'agents', element: <AdminAgentsPage /> },

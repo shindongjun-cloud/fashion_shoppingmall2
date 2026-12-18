@@ -56,6 +56,13 @@ export const issueCoupon = (code: string, memberIds: number[], reason: string) =
 export const fetchIssues = (code: string) => getJson<IssueRow[]>(`/api/admin/coupons/${code}/issues`)
 export const revokeCoupon = (id: number, reason: string) => postJson<void>(`/api/admin/coupon-issues/${id}/revoke`, { reason })
 export const fetchPointLedger = () => getJson<LedgerRow[]>('/api/admin/points')
+export type PendingPointRow = { at: string; memberId: number; memberName: string | null; type: string; amount: number; reason: string | null; orderNo: string | null; status: string }
+export type PointSearch = {
+  summary: { availableIn: number; availableOut: number; availableNet: number; pendingIn: number; pendingCount: number }
+  tab: 'AVAILABLE' | 'PENDING'; ledger: LedgerRow[]; pending: PendingPointRow[]; total: number; page: number; totalPages: number
+}
+export const searchPoints = (q: Record<string, string | number | undefined>) =>
+  getJson<PointSearch>(`/api/admin/points/search?${Object.entries(q).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&')}`)
 export const fetchMemberPoints = (memberId: number) => getJson<MemberPoints>(`/api/admin/points/members/${memberId}`)
 export const grantPoints = (memberId: number, amount: number, type: string, reason: string) =>
   postJson<void>(`/api/admin/points/members/${memberId}/grant`, { amount, type, reason })

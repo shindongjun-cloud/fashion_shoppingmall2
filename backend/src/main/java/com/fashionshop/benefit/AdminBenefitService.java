@@ -319,6 +319,80 @@ public class AdminBenefitService {
                 .list();
     }
 
+    // ================================================================ 회원 적립금 관리 (카페24 "회원 적립금 관리" 참고)
+
+    /** 조회 기간 통계: 가용 = 원장(확정된 돈)의 증가·차감·합계, 미가용 = 적립 예정(구매 확정·리뷰 게시 전) 증가 */
+    public record PointSummary(long availableIn, long availableOut, long availableNet, long pendingIn, long pendingCount) {
+    }
+
+    public record PendingRow(LocalDateTime at, long memberId, String memberName, String type, long amount, String reason, String orderNo,
+                             String status) {
+    }
+
+    public record PointSearch(PointSummary summary, String tab, List<LedgerRow> ledger, List<PendingRow> pending, long total, int page, int totalPages) {
+    }
+
+    private static final int POINT_PAGE = 20;
+
+    /**
+     * @param tab AVAILABLE(가용 적립금 내역 = 원장) / PENDING(미가용 = 적립 예정)
+     * @param type 원장 거래 구분(POINT_TX_TYPE 끝부분) 또는 적립 구분(POINT_EARN_TYPE 끝부분). 비우면 전체
+     */
+    @Transactional(readOnly = true)
+    public PointSearch pointSearch(ActiveAdmin admin, LocalDate from, LocalDate to, Long memberId, String tab, String type, int page) {
+        require(admin, VIEW);
+        LocalDate t = to == null ? LocalDate.now() : to;
+        LocalDate f = from == null ? t.minusDays(6) : from;
+        if (f.isAfter(t)) throw new BusinessRuleException("시작일이 끝일보다 뒤예요");
+        if (f.plusDays(366).isBefore(t)) throw new BusinessRuleException("기간은 1년까지 볼 수 있어요");
+        if (type != null && !type.isBlank() && !type.matches("[A-Z_]{1,40}")) throw new BusinessRuleException("구분 값이 이상해요");
+        String ty = type == null || type.isBlank() ? null : type;
+        var sm = jdbc.sql("""
+                SELECT IFNULL(SUM(CASE WHEN change_point > 0 THEN change_point END), 0) AS i, IFNULL(SUM(CASE WHEN change_point < 0 THEN -change_point END), 0) AS o
+                  FROM point_ledger WHERE created_at >= ? AND created_at < ? + INTERVAL 1 DAY AND (? IS NULL OR member_id = ?)""")
+                .params(f, t, memberId, memberId).query().singleRow();
+        var pm = jdbc.sql("""
+                SELECT IFNULL(SUM(earn_amount), 0) AS a, COUNT(*) AS c FROM point_earning
+                 WHERE status = 'POINT_EARNING_STATUS.PENDING' AND created_at >= ? AND created_at < ? + INTERVAL 1 DAY AND (? IS NULL OR member_id = ?)""")
+                .params(f, t, memberId, memberId).query().singleRow();
+        long in = BenefitService.num(sm, "i"), out = BenefitService.num(sm, "o");
+        PointSummary summary = new PointSummary(in, out, in - out, BenefitService.num(pm, "a"), BenefitService.num(pm, "c"));
+        int p = Math.max(1, page);
+        boolean pending = "PENDING".equals(tab);
+        if (!pending) {
+            String where = " WHERE l.created_at >= ? AND l.created_at < ? + INTERVAL 1 DAY AND (? IS NULL OR l.member_id = ?) AND (? IS NULL OR l.tx_type = CONCAT('POINT_TX_TYPE.', ?))";
+            List<Object> params = new ArrayList<>(java.util.Arrays.asList(f, t, memberId, memberId, ty, ty));
+            long total = jdbc.sql("SELECT COUNT(*) FROM point_ledger l" + where).params(params).query(Long.class).single();
+            params.add(POINT_PAGE);
+            params.add((p - 1) * POINT_PAGE);
+            List<LedgerRow> rows = jdbc.sql("""
+                    SELECT l.created_at, l.member_id, pv.name_masked, c.admin_code_name, l.change_point, l.balance_after, l.tx_reason, o.order_no, l.created_by
+                      FROM point_ledger l JOIN common_code c ON c.code_id = l.tx_type LEFT JOIN customer_privacy pv ON pv.customer_id = l.member_id
+                      LEFT JOIN orders o ON o.order_id = l.order_id""" + where + " ORDER BY l.point_ledger_id DESC LIMIT ? OFFSET ?")
+                    .params(params)
+                    .query((rs, i) -> new LedgerRow(ts(rs.getTimestamp(1)), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getLong(5), rs.getLong(6),
+                            rs.getString(7), rs.getString(8), actorName(rs.getString(9))))
+                    .list();
+            return new PointSearch(summary, "AVAILABLE", rows, List.of(), total, p, (int) Math.max(1, (total + POINT_PAGE - 1) / POINT_PAGE));
+        }
+        String where = " WHERE e.status = 'POINT_EARNING_STATUS.PENDING' AND e.created_at >= ? AND e.created_at < ? + INTERVAL 1 DAY"
+                + " AND (? IS NULL OR e.member_id = ?) AND (? IS NULL OR e.earn_type = CONCAT('POINT_EARN_TYPE.', ?))";
+        List<Object> params = new ArrayList<>(java.util.Arrays.asList(f, t, memberId, memberId, ty, ty));
+        long total = jdbc.sql("SELECT COUNT(*) FROM point_earning e" + where).params(params).query(Long.class).single();
+        params.add(POINT_PAGE);
+        params.add((p - 1) * POINT_PAGE);
+        List<PendingRow> rows = jdbc.sql("""
+                SELECT e.created_at, e.member_id, pv.name_masked, c.admin_code_name, e.earn_amount, e.earn_reason, o.order_no, s.admin_code_name
+                  FROM point_earning e JOIN common_code c ON c.code_id = e.earn_type JOIN common_code s ON s.code_id = e.status
+                  LEFT JOIN customer_privacy pv ON pv.customer_id = e.member_id LEFT JOIN orders o ON o.order_id = e.order_id""" + where
+                        + " ORDER BY e.point_earning_id DESC LIMIT ? OFFSET ?")
+                .params(params)
+                .query((rs, i) -> new PendingRow(ts(rs.getTimestamp(1)), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getLong(5),
+                        rs.getString(6), rs.getString(7), rs.getString(8)))
+                .list();
+        return new PointSearch(summary, "PENDING", List.of(), rows, total, p, (int) Math.max(1, (total + POINT_PAGE - 1) / POINT_PAGE));
+    }
+
     /** 관리자 지급: 바로 확정, 유효기간 6개월(기타 적립). 구분 = 관리자·보상·이벤트, 사유 필수 (BN-74) */
     @Transactional
     public void grant(ActiveAdmin admin, long memberId, long amount, String type, String reason) {

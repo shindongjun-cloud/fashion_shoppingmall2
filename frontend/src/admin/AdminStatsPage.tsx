@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import {
-  fetchBuyers, fetchCartRank, fetchProductRank, fetchSales, fetchToday, type BuyerRow, type RankRow, type SalesRow, type Today,
+  fetchBuyers, fetchCartRank, fetchCategoryRank, fetchClaimRank, fetchProductRank, fetchSales, fetchToday,
+  type BuyerRow, type CategoryRankRow, type ClaimRankRow, type RankRow, type SalesRow, type Today,
 } from '../api/stats'
 import { daysAgo, monthsAgo, shortDt, won, ymd } from './orderQuery'
 
 const TABS = [
-  { value: 'today', label: '오늘 리포트' }, { value: 'sales', label: '매출 분석' }, { value: 'products', label: '판매 상품 순위' },
+  { value: 'today', label: '통계 대시보드' }, { value: 'sales', label: '매출 분석' }, { value: 'products', label: '상품 분석' },
   { value: 'carts', label: '장바구니 분석' }, { value: 'buyers', label: '구매액 상위 회원' },
 ]
 const PRESETS = [
@@ -154,6 +155,7 @@ function Sales() {
 }
 
 function Products() {
+  const [view, setView] = useState('rank')
   const [from, setFrom] = useState(() => daysAgo(6))
   const [to, setTo] = useState(() => ymd(new Date()))
   const [kw, setKw] = useState('')
@@ -167,9 +169,77 @@ function Products() {
           <input value={kw} onChange={(e) => setKw(e.target.value)} placeholder="상품명·상품 코드" /><button type="submit" className="btn-dark">검색</button>
         </form>
       </div>
-      <p className="admin-muted">결제된 물건 기준이에요. 취소·반품된 물건은 빼요.</p>
+      <div className="order-tabs sub">
+        {[['rank', '판매 상품 순위'], ['category', '분류별 판매 순위'], ['claim', '취소·반품 순위']].map(([v, l]) => (
+          <button key={v} type="button" className={view === v ? 'on' : ''} onClick={() => setView(v)}>{l}</button>
+        ))}
+      </div>
+      {view === 'rank' && <>
+        <p className="admin-muted">결제된 물건 기준이에요. 취소·반품된 물건은 빼요.</p>
+        {err && <p className="form-error">{err}</p>}
+        {rows && <RankTable rows={rows} unit="개" amountLabel="결제 금액" />}
+      </>}
+      {view === 'category' && <CategoryRank from={from} to={to} />}
+      {view === 'claim' && <ClaimRank from={from} to={to} />}
+    </>
+  )
+}
+
+function CategoryRank({ from, to }: { from: string; to: string }) {
+  const [rows, err] = useLoad<CategoryRankRow[]>(() => fetchCategoryRank(from, to), [from, to])
+  const max = Math.max(1, ...(rows ?? []).map((r) => r.quantity))
+  return (
+    <>
+      <p className="admin-muted">결제된 물건을 상품 분류(가장 아래 분류)별로 모았어요. 취소·반품된 물건은 빼요.</p>
       {err && <p className="form-error">{err}</p>}
-      {rows && <RankTable rows={rows} unit="개" amountLabel="결제 금액" />}
+      {rows && (rows.length === 0 ? <p className="admin-empty">데이터가 없어요.</p> : (
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>순위</th><th>분류</th><th className="num">판매 수량</th><th style={{ width: '30%' }}></th><th className="num">결제 금액</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.categoryId}>
+                  <td>{r.rank}</td><td>{r.categoryName}</td><td className="num">{r.quantity.toLocaleString()}개</td>
+                  <td><span className="rank-bar" style={{ width: `${(r.quantity / max) * 100}%` }} /></td>
+                  <td className="num">{won(r.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </>
+  )
+}
+
+function ClaimRank({ from, to }: { from: string; to: string }) {
+  const [by, setBy] = useState('QTY')
+  const [rows, err] = useLoad<ClaimRankRow[]>(() => fetchClaimRank(from, to, by), [from, to, by])
+  return (
+    <>
+      <div className="list-tools" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+        <p className="admin-muted" style={{ margin: 0 }}>기간 안에 접수된 취소·반품 수예요(교환은 빼요). 비율 = (취소+반품) ÷ 같은 기간 판매 수.</p>
+        <select value={by} onChange={(e) => setBy(e.target.value)} aria-label="정렬">
+          <option value="QTY">취소·반품 많은 순</option><option value="RATE">비율 높은 순 (판매 3개 이상)</option>
+        </select>
+      </div>
+      {err && <p className="form-error">{err}</p>}
+      {rows && (rows.length === 0 ? <p className="admin-empty">기간 안에 접수된 취소·반품이 없어요.</p> : (
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>순위</th><th>상품 코드</th><th>상품명</th><th className="num">판매</th><th className="num">취소</th><th className="num">반품</th><th className="num">취소·반품 비율</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.productCode}>
+                  <td>{r.rank}</td><td className="mono"><Link to={`/admin/products/${r.productCode}`}>{r.productCode}</Link></td><td>{r.productName}</td>
+                  <td className="num">{r.sold}</td><td className="num">{r.canceled}</td><td className="num">{r.returned}</td>
+                  <td className={`num ${r.rate >= 20 ? 'bad' : ''}`}>{r.rate}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
     </>
   )
 }
@@ -200,7 +270,7 @@ function Buyers() {
             <tbody>
               {rows.map((b) => (
                 <tr key={b.memberId}>
-                  <td>{b.rank}</td><td><Link to={`/admin/points?memberId=${b.memberId}`}>{b.name ?? '-'} #{b.memberId}</Link></td><td>{b.status}</td>
+                  <td>{b.rank}</td><td><Link to={`/admin/points?member=${b.memberId}`}>{b.name ?? '-'} #{b.memberId}</Link></td><td>{b.status}</td>
                   <td className="num">{b.orders}</td><td className="num">{won(b.paid)}</td><td className="num bad">-{won(b.refunded)}</td>
                   <td className="num"><b>{won(b.net)}</b></td><td>{b.lastPaidAt && shortDt(b.lastPaidAt)}</td>
                 </tr>

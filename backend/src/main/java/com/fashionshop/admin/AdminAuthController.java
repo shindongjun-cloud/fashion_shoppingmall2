@@ -42,6 +42,31 @@ public class AdminAuthController {
     public record LoginRequest(String email, String password, String otp) {
     }
 
+    /** 로그인 화면용: OTP(앱) 또는 CODE(데모 인증번호). CODE면 데모 계정 이메일도 알려 줘요 (비밀번호는 알려 주지 않아요) */
+    public record LoginOptions(String mode, String demoEmail) {
+    }
+
+    @GetMapping("/api/admin/login-options")
+    public LoginOptions loginOptions() {
+        boolean code = "CODE".equals(sessions.loginMode());
+        return new LoginOptions(sessions.loginMode(), code ? "admin1@example.com" : null);
+    }
+
+    public record CodeRequest(String email, String password) {
+    }
+
+    /** 데모 로그인 1단계: 아이디·비밀번호 확인 → 인증번호 */
+    @PostMapping("/api/admin/login/code")
+    public AdminSessionService.CodeIssued loginCode(@RequestBody CodeRequest req) {
+        return sessions.requestLoginCode(req.email(), req.password());
+    }
+
+    /** 데모: 개인정보 보기 전 재인증 번호 */
+    @PostMapping("/api/admin/reverify/code")
+    public AdminSessionService.CodeIssued reverifyCode(@AuthenticationPrincipal ActiveAdmin admin) {
+        return sessions.requestReverifyCode(admin);
+    }
+
     /** @return stage: DONE(바로 사용) 또는 SETUP(첫 설정 화면으로) */
     @PostMapping("/api/admin/login")
     public ResponseEntity<Map<String, String>> login(@RequestBody LoginRequest req, HttpServletRequest http) {
@@ -74,7 +99,7 @@ public class AdminAuthController {
                 SELECT terms_title, terms_content FROM terms
                  WHERE terms_type = 'TERMS_TYPE.ADMIN_PLEDGE' AND status = 'TERMS_STATUS.FINAL' AND start_at <= NOW(3)
                  ORDER BY start_at DESC LIMIT 1""").query().singleRow();
-        return new SetupInfo(email, secret, Totp.otpauthUri("MEN'S DAILY 관리자", email, secret),
+        return new SetupInfo(email, secret, Totp.otpauthUri("SLOW ARCHIVE 관리자", email, secret),
                 (String) pledge.get("terms_title"), (String) pledge.get("terms_content"));
     }
 

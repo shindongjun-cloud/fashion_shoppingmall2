@@ -130,8 +130,8 @@ final class DemoNames {
 
     /** 상품정보제공고시 값 (법령 항목 번호 → 내용, V17 항목 번호와 같아요) */
     static Map<Integer, String> notices(String noticeCategory, String leafCode, String colorName, LocalDateTime saleStart, Random r) {
-        String[] countries = {"대한민국", "중국", "베트남"};
-        String country = countries[r.nextInt(countries.length)];
+        r.nextInt(3);   // 예전 제조국 뽑기 자리: 난수 순서를 그대로 둬서 나머지 데모 값이 바뀌지 않게 (2026-12-17 제조국은 모두 대한민국)
+        String country = "대한민국";
         String maker = "(주)데모패션 (데모 회사)";
         String made = saleStart.minusMonths(1 + r.nextInt(3)).toLocalDate().toString().substring(0, 7);
         String warranty = "관련 법 및 소비자분쟁해결기준에 따라 보상해요";

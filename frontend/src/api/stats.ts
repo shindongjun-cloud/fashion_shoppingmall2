@@ -28,6 +28,10 @@ export const fetchToday = () => getJson<Today>('/api/admin/stats/today')
 export const fetchSales = (unit: string, from: string, to: string) => getJson<SalesRow[]>(`/api/admin/stats/sales?${qs({ unit, from, to })}`)
 export const fetchProductRank = (from: string, to: string, keyword: string) => getJson<RankRow[]>(`/api/admin/stats/products?${qs({ from, to, keyword })}`)
 export const fetchCartRank = () => getJson<RankRow[]>('/api/admin/stats/carts')
+export type CategoryRankRow = { rank: number; categoryId: number; categoryName: string; quantity: number; amount: number }
+export type ClaimRankRow = { rank: number; productCode: string; productName: string; sold: number; canceled: number; returned: number; rate: number }
+export const fetchCategoryRank = (from: string, to: string) => getJson<CategoryRankRow[]>(`/api/admin/stats/categories?${qs({ from, to })}`)
+export const fetchClaimRank = (from: string, to: string, by: string) => getJson<ClaimRankRow[]>(`/api/admin/stats/claims?${qs({ from, to, by })}`)
 export const fetchBuyers = (from: string, to: string) => getJson<BuyerRow[]>(`/api/admin/stats/buyers?${qs({ from, to })}`)
 export const fetchWithdrawals = (q: { status: string; reasonType: string; from: string; to: string }) =>
   getJson<WithdrawalRow[]>(`/api/admin/withdrawals?${qs(q)}`)

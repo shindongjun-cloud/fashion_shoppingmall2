@@ -451,7 +451,8 @@ public class BenefitService {
             if (extend) {
                 // 1442 피하기: 원래 만료일을 먼저 읽고 INSERT … VALUES
                 LocalDateTime origExp = jdbc.sql("SELECT expires_at FROM point_earning WHERE point_earning_id = ?").param(earning).query(LocalDateTime.class).single();
-                LocalDateTime base = origExp.isAfter(LocalDateTime.now()) ? origExp : LocalDateTime.now();
+                LocalDateTime dbNow = jdbc.sql("SELECT NOW(3)").query(LocalDateTime.class).single();   // DB 시계 기준
+                LocalDateTime base = origExp.isAfter(dbNow) ? origExp : dbNow;
                 LocalDateTime exp = base.toLocalDate().plusDays(SELLER_FAULT_POINT_DAYS).atTime(23, 59, 59);
                 jdbc.sql("""
                         INSERT INTO point_earning (member_id, earn_type, earn_amount, remaining_amount, source_ledger_id, earn_reason, confirmed_at, expires_at,

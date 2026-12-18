@@ -355,4 +355,36 @@ class BenefitFlowTest extends AdminOrderTestBase {
         assertThat(jdbc.queryForObject("SELECT p.status FROM payment p JOIN orders o USING (order_id) WHERE o.order_no = ?", String.class, no))
                 .isEqualTo("PAYMENT_STATUS.CANCELED");
     }
+
+    /** 가입 쿠폰 (2026-12-17 사용자 결정: 조건 없이 5,000원, 30일): 발급 중이면 가입하자마자 1장, 조건 없이 사용 가능 */
+    @Test
+    void 가입하면_가입_쿠폰을_바로_받아요() throws Exception {
+        for (String c : jdbc.queryForList("""
+                SELECT coupon_policy_code FROM coupon_policy WHERE status = 'COUPON_POLICY_STATUS.ISSUING' AND coupon_purpose_type = 'COUPON_PURPOSE_TYPE.SIGNUP'""", String.class)) {
+            benefits.setPolicyStatus(superA, c, "END");
+        }
+        // 발급 중인 가입 쿠폰이 없으면 아무것도 안 줘요
+        Member before = member();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM coupon_issue WHERE member_id = ?", Long.class, before.id())).isZero();
+
+        String code = benefits.createPolicy(superA, new PolicyForm("가입 축하 5,000원 쿠폰", "SIGNUP", "AMOUNT", 5000, null, 0, false, 30,
+                null, null, List.of(), null, "ORDER", true));
+        benefits.setPolicyStatus(superA, code, "START");
+        try {
+            Member m = member();
+            var row = jdbc.queryForMap("""
+                    SELECT ci.coupon_purpose_type, ci.issue_channel_type, ci.status, DATEDIFF(ci.expires_at, ci.valid_from) AS days
+                      FROM coupon_issue ci WHERE ci.member_id = ?""", m.id());
+            assertThat(row.get("coupon_purpose_type")).isEqualTo("COUPON_PURPOSE_TYPE.SIGNUP");
+            assertThat(row.get("issue_channel_type")).isEqualTo("ISSUE_CHANNEL_TYPE.AUTO");
+            assertThat(row.get("status")).isEqualTo("COUPON_ISSUE_STATUS.AVAILABLE");
+            assertThat(((Number) row.get("days")).intValue()).isEqualTo(30);
+            var mine = m.b().get("/api/me/benefits").body();
+            assertThat(mine).contains("가입 축하 5,000원 쿠폰").contains("\"status\":\"AVAILABLE\"");
+            // 같은 회원에게 다시 주려고 해도 평생 1장 (관리자 발급도 "이미 받음")
+            assertThat(benefits.issue(cs, code, List.of(m.id()), "다시").skipped()).singleElement().asString().contains("이미 받음");
+        } finally {
+            benefits.setPolicyStatus(superA, code, "END");   // 다른 시험의 가입에 영향 없게
+        }
+    }
 }

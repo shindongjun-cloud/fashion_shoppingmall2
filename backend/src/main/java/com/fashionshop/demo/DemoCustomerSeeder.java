@@ -37,7 +37,12 @@ public class DemoCustomerSeeder {
 
     private static final Logger log = LoggerFactory.getLogger(DemoCustomerSeeder.class);
     private static final LocalDateTime START = LocalDateTime.of(2026, 1, 1, 0, 0);
-    private static final LocalDateTime END = LocalDateTime.of(2026, 12, 31, 23, 59);
+    /** 운영 기록의 끝 = 지금 (2026-12-31을 넘지 않게). 미래 날짜 가입·탈퇴는 만들지 않아요 (2026-12-17 사용자 결정: 1월 1일부터 운영한 것처럼) */
+    private static final LocalDateTime END = min(LocalDateTime.of(2026, 12, 31, 23, 59), LocalDateTime.now().minusMinutes(30));
+
+    private static LocalDateTime min(LocalDateTime a, LocalDateTime b) {
+        return a.isBefore(b) ? a : b;
+    }
     /** 이미 넣었는지 확인하는 표시: 1번 데모 고객의 이메일 */
     static final String FIRST_EMAIL = "user0001@example.com";
 
@@ -142,7 +147,7 @@ public class DemoCustomerSeeder {
             events.addAll(mine);
         }
 
-        // 2026-12-31을 넘는 일은 버리고, 시각 순서대로 실행
+        // 지금(END)을 넘는 일은 버리고, 시각 순서대로 실행
         events.removeIf(e -> e.at().isAfter(END));
         events.sort(Comparator.comparing(Event::at).thenComparingInt(Event::person).thenComparingInt(Event::order));
         int n = 0;
@@ -159,8 +164,8 @@ public class DemoCustomerSeeder {
 
     // ------------------------------------------------------------------ 가입 시각
 
-    /** 월별 가중치: 쇼핑몰이 자라는 것처럼 뒤로 갈수록 많게 + 11월(블랙프라이데이)·12월(연말) 조금 더 */
-    private static final double[] MONTH_WEIGHT = {0.55, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.05, 1.15, 1.45, 1.4};
+    /** 월별 가중치: 1월 오픈 이벤트로 가입이 몰리고, 그 뒤 쇼핑몰이 자라는 것처럼 조금씩 많게 + 11월(블랙프라이데이)·12월(연말) 조금 더 */
+    private static final double[] MONTH_WEIGHT = {1.7, 0.8, 0.75, 0.75, 0.8, 0.85, 0.9, 0.95, 1.05, 1.15, 1.45, 1.4};
     /** 시간대 가중치 (0~23시): 점심·퇴근 후·밤에 많이 가입 */
     private static final int[] HOUR_WEIGHT = {3, 2, 1, 1, 1, 1, 2, 4, 6, 6, 6, 7, 9, 9, 7, 7, 7, 8, 9, 11, 12, 13, 12, 7};
 
@@ -170,7 +175,8 @@ public class DemoCustomerSeeder {
         int hourTotal = 0;
         for (int w : HOUR_WEIGHT) hourTotal += w;
         List<LocalDateTime> times = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
+        LocalDateTime last = END.minusMinutes(3);   // 가입 2분 뒤 코드 입력까지 END 안에 들어가게
+        while (times.size() < count) {
             double pick = r.nextDouble() * total;
             int month = 0;
             while (pick >= MONTH_WEIGHT[month]) pick -= MONTH_WEIGHT[month++];
@@ -178,7 +184,8 @@ public class DemoCustomerSeeder {
             LocalDate day = first.plusDays(r.nextInt(first.lengthOfMonth()));
             int h = r.nextInt(hourTotal), hour = 0;
             while (h >= HOUR_WEIGHT[hour]) h -= HOUR_WEIGHT[hour++];
-            times.add(day.atTime(hour, r.nextInt(60), r.nextInt(60)));
+            LocalDateTime t = day.atTime(hour, r.nextInt(60), r.nextInt(60));
+            if (!t.isAfter(last)) times.add(t);   // 아직 오지 않은 날은 다시 뽑아요 (마지막 날에 몰리지 않게)
         }
         times.sort(null);
         // 가입 직후 2분 뒤에 코드를 넣으니 마지막 날 23:57 이후는 당겨요

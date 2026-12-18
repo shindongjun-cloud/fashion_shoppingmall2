@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import QRCode from 'qrcode'
-import { completeSetup, fetchSetupInfo, type SetupInfo } from '../api/admin'
+import { completeSetup, fetchLoginOptions, fetchSetupInfo, type SetupInfo } from '../api/admin'
 import { ApiError } from '../api/auth'
 import { useAdmin } from './useAdmin'
 
 // 첫 로그인 설정 (AD-73): ① 새 비밀번호 ② OTP 앱 등록 ③ 보안 서약 → 끝나야 다른 화면을 써요
+// 데모(인증번호 로그인)는 ② OTP 앱 등록을 건너뛰어요
 export default function AdminSetupPage() {
   const { reload } = useAdmin()
   const navigate = useNavigate()
@@ -17,6 +18,9 @@ export default function AdminSetupPage() {
   const [agree, setAgree] = useState(false)
   const [problems, setProblems] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [codeMode, setCodeMode] = useState(false)
+
+  useEffect(() => { fetchLoginOptions().then((o) => setCodeMode(o.mode === 'CODE'), () => setCodeMode(false)) }, [])
 
   useEffect(() => {
     let alive = true
@@ -35,7 +39,7 @@ export default function AdminSetupPage() {
     const p: string[] = []
     if (pw.length < 12) p.push('새 비밀번호는 12자 이상이어야 해요')
     else if (pw !== pw2) p.push('새 비밀번호 두 칸이 달라요')
-    if (otp.length !== 6) p.push('OTP 앱에 보이는 6자리를 입력해 주세요')
+    if (!codeMode && otp.length !== 6) p.push('OTP 앱에 보이는 6자리를 입력해 주세요')
     if (!agree) p.push('보안 서약에 동의해 주세요')
     setProblems(p)
     if (p.length) return
@@ -63,7 +67,7 @@ export default function AdminSetupPage() {
   return (
     <form className="auth-box wide" onSubmit={submit} noValidate>
       <h1>처음 로그인 설정</h1>
-      <p className="field-info">{info.email} 계정을 쓰기 전에 세 가지를 마쳐 주세요. 끝나기 전에는 다른 관리자 화면이 열리지 않아요.</p>
+      <p className="field-info">{info.email} 계정을 쓰기 전에 {codeMode ? '두' : '세'} 가지를 마쳐 주세요. 끝나기 전에는 다른 관리자 화면이 열리지 않아요.</p>
 
       <h2 className="admin-step">① 새 비밀번호</h2>
       <label className="field">
@@ -75,6 +79,7 @@ export default function AdminSetupPage() {
         <input type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />
       </label>
 
+      {!codeMode && <>
       <h2 className="admin-step">② OTP 앱 등록</h2>
       <p className="field-info">휴대폰에 Google Authenticator 또는 Microsoft Authenticator를 설치하고 아래 QR을 찍어요.
         QR을 못 찍으면 앱에서 "설정 키 입력"을 골라 키를 직접 넣어요(시간 기준).</p>
@@ -90,8 +95,9 @@ export default function AdminSetupPage() {
         <input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                inputMode="numeric" autoComplete="one-time-code" />
       </label>
+      </>}
 
-      <h2 className="admin-step">③ {info.pledgeTitle}</h2>
+      <h2 className="admin-step">{codeMode ? '②' : '③'} {info.pledgeTitle}</h2>
       <pre className="terms-text">{info.pledgeContent}</pre>
       <label className="check">
         <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />

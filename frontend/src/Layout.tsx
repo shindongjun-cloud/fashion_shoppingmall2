@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { fetchCategories, type CategoryNode } from './api/product'
+import ShopFooter from './components/ShopFooter'
 import AuthProvider from './auth/AuthProvider'
 import CartProvider from './cart/CartProvider'
 import { useCart } from './cart/CartContext'
@@ -55,7 +56,7 @@ function AccountMenu() {
         {me ? (
           <>
             <p className="sa-hello">{me.nameMasked}님</p>
-            <Link to="/my">내 정보</Link>
+            <Link to="/my">마이 페이지</Link>
             <Link to="/orders">주문내역</Link>
             <Link to="/my/reviews">리뷰</Link>
             <button type="button" onClick={() => { signOut().catch(() => {}) }}>로그아웃</button>
@@ -120,7 +121,7 @@ function Shell() {
                   {top.name}
                 </button>
                 <div className="sa-sub">
-                  <NavLink to={`/category/${top.code}`} end>전체 보기</NavLink>
+                  <NavLink to={`/category/${top.code}`} end>View All</NavLink>
                   {top.children.map((c) => (
                     <NavLink key={c.code} to={`/category/${c.code}`}>{c.name}</NavLink>
                   ))}
@@ -140,20 +141,7 @@ function Shell() {
         <Outlet context={categories} />
       </main>
       <footer className="sa-footer">
-        <div className="sa-footer-inner">
-          <div>
-            <p className="sa-footer-logo">SLOW ARCHIVE</p>
-            <p className="sa-footer-tag">CLOTHING FOR EVERYDAY LIFE</p>
-          </div>
-          <div className="sa-footer-links">
-            {categories.map((t) => <Link key={t.code} to={`/category/${t.code}`}>{t.name}</Link>)}
-          </div>
-          <div className="sa-footer-links">
-            <Link to="/guest/lookup">비회원 주문조회</Link>
-            <Link to="/orders">주문내역</Link>
-            <Link to="/my">내 정보</Link>
-          </div>
-        </div>
+        <ShopFooter categories={categories} />
         <p className="sa-footer-note">포트폴리오용 데모 쇼핑몰입니다. 실제로 판매하지 않아요. 상품·화보 사진은 데모 표시용이에요.
           메일·문자는 실제로 보내지 않고 <a href="http://localhost:8025" target="_blank" rel="noreferrer">데모 메일함</a>에서 볼 수 있어요.</p>
       </footer>

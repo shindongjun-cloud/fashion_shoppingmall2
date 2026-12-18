@@ -23,6 +23,7 @@ public class CartJobs {
 
     @Scheduled(cron = "0 0 4 * * *", zone = "Asia/Seoul")
     void run() {
+        if (com.fashionshop.common.SeedGate.busy()) return;   // 데모 데이터를 만드는 중이면 건너뛰어요
         try {
             int n = cart.purgeExpired();
             if (n > 0) log.info("장바구니 30일 지난 줄 {}개 정리", n);

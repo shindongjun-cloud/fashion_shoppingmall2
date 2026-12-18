@@ -528,6 +528,31 @@ public class OrderService {
                                                                       AND x.status <> 'ORDER_ITEM_STATUS.CANCELED')
                  THEN 'ORDER_STATUS.PAID_CANCELED' ELSE o.status END""";
 
+    /** 마이 페이지 "나의 주문 처리 현황" (최근 3개월, 주문 건수 = 그 상태의 상품이 1개라도 있는 주문 수) + 전체 결제 주문 수 */
+    public record MySummary(long pending, long preparing, long shipping, long delivered, long canceled, long exchanged, long returned, long totalOrders) {
+    }
+
+    @Transactional(readOnly = true)
+    public MySummary mySummary(long memberId) {
+        var m = jdbc.sql("""
+                SELECT COUNT(DISTINCT CASE WHEN o.status = 'ORDER_STATUS.PENDING' THEN o.order_id END) AS pending,
+                       COUNT(DISTINCT CASE WHEN oi.status IN ('ORDER_ITEM_STATUS.PAID', 'ORDER_ITEM_STATUS.PREPARING') AND o.status = 'ORDER_STATUS.PAID' THEN o.order_id END) AS preparing,
+                       COUNT(DISTINCT CASE WHEN oi.status = 'ORDER_ITEM_STATUS.SHIPPED' THEN o.order_id END) AS shipping,
+                       COUNT(DISTINCT CASE WHEN oi.status IN ('ORDER_ITEM_STATUS.DELIVERED', 'ORDER_ITEM_STATUS.CONFIRMED') THEN o.order_id END) AS delivered,
+                       COUNT(DISTINCT CASE WHEN oi.status = 'ORDER_ITEM_STATUS.CANCELED' AND o.paid_at IS NOT NULL THEN o.order_id END) AS canceled,
+                       COUNT(DISTINCT CASE WHEN oi.status = 'ORDER_ITEM_STATUS.EXCHANGED' THEN o.order_id END) AS exchanged,
+                       COUNT(DISTINCT CASE WHEN oi.status = 'ORDER_ITEM_STATUS.RETURNED' THEN o.order_id END) AS returned
+                  FROM orders o JOIN order_item oi ON oi.order_id = o.order_id
+                 WHERE o.customer_id IN (SELECT ? UNION ALL SELECT g.guest_id FROM guest g WHERE g.claimed_member_id = ?)
+                   AND o.created_at >= NOW(3) - INTERVAL 3 MONTH""").params(memberId, memberId).query().singleRow();
+        long total = jdbc.sql("""
+                SELECT COUNT(*) FROM orders o WHERE o.customer_id IN (SELECT ? UNION ALL SELECT g.guest_id FROM guest g WHERE g.claimed_member_id = ?)
+                   AND o.paid_at IS NOT NULL""").params(memberId, memberId).query(Long.class).single();
+        java.util.function.Function<String, Long> n = k -> m.get(k) == null ? 0 : ((Number) m.get(k)).longValue();
+        return new MySummary(n.apply("pending"), n.apply("preparing"), n.apply("shipping"), n.apply("delivered"), n.apply("canceled"),
+                n.apply("exchanged"), n.apply("returned"), total);
+    }
+
     /** 내 주문 목록: 결제 완료 + 결제 대기만 (결제하지 않고 끝난 시도는 숨겨요) */
     @Transactional(readOnly = true)
     public List<OrderListItem> myOrders(long memberId) {

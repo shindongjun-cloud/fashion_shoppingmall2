@@ -16,7 +16,7 @@ Claude Code가 이 저장소에서 일할 때 세션마다 자동으로 읽는 �
 | 항목 | 값 |
 | --- | --- |
 | 원격 | `origin2` = github.com/shindongjun-cloud/fashion_shoppingmall2, 브랜치 `main` (`origin`은 옛 저장소, 쓰지 않음) |
-| 백엔드 | `backend/` Spring Boot 4.2, JdbcClient, Flyway(V1~V37), MySQL 8.4 |
+| 백엔드 | `backend/` Spring Boot 4.2, JdbcClient, Flyway(V1~V38), MySQL 8.4 |
 | 프론트 | `frontend/` React + Vite (5173) |
 | 옛 파일 | 맨 위의 `package.json`·`prisma/`·`src/`(Next.js)는 옛 버전이라 쓰지 않아요 |
 | 사진 | `scripts/photo-import.cjs`, `scripts/photo-colors.cjs`·`photo-colors.json` (사진별 컬러) |
@@ -36,15 +36,16 @@ cd frontend && npm run dev  # http://localhost:5173
 
 | 대상 | 명령 |
 | --- | --- |
-| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-17 기준 125개 통과) |
+| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-17 기준 129개 통과) |
 | 프론트 | `npx tsc -b`, `npm run lint`, `npm run build` |
 
 ## 데모 데이터와 DB
 
 - 상품 104개·고객 500명은 **DB가 비었을 때만** 들어가요. 상품·사진을 바꾸면 DB를 새로 만들어야 해요(`docker compose down -v`).
+- 주문이 0건이면 **2026-01-01부터 지금까지 운영한 기록**(주문·배송·반품·리뷰 약 2,500건)도 만들어요(`DemoHistorySeeder`, 약 15분, `shop.demo.history`). 실제 서비스 코드를 DB 시계를 옮겨 가며 불러요. 미래 날짜 기록은 만들지 않아요.
 - `down -v`는 DB를 지워요 → **먼저 사용자에게 묻고, 백업**(`projects/db-backups/`) 뒤에 해요.
 - 새 마이그레이션은 서버를 켤 때 Flyway가 자동 적용해요. 이미 적용된 마이그레이션 파일은 고치지 않아요.
-- 관리자(admin1) 첫 로그인 설정(비밀번호 변경·OTP 등록)은 **사용자가 직접** 해요. OTP 앱에 예전 항목이 있으면 지우고 다시 등록해요.
+- 관리자 로그인(demo): admin1@example.com + `DEMO_ADMIN_PASSWORD` + 화면에 보이는 인증번호. OTP 앱 없음(2026-12-17 사용자 결정). 실제 운영 기본값은 OTP(`shop.admin.login-mode`).
 
 ## .env
 

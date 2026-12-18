@@ -88,6 +88,16 @@ public class BenefitController {
         return admin.ledger(a, memberId);
     }
 
+    /** 회원 적립금 관리: 기간 통계 + 가용(원장)·미가용(적립 예정) 내역 */
+    @GetMapping("/api/admin/points/search")
+    public AdminBenefitService.PointSearch pointSearch(@AuthenticationPrincipal ActiveAdmin a,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate from,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to,
+            @RequestParam(required = false) Long memberId, @RequestParam(defaultValue = "AVAILABLE") String tab,
+            @RequestParam(required = false) String type, @RequestParam(defaultValue = "1") int page) {
+        return admin.pointSearch(a, from, to, memberId, tab, type, page);
+    }
+
     @GetMapping("/api/admin/points/members/{memberId}")
     public MemberPoints member(@AuthenticationPrincipal ActiveAdmin a, @PathVariable long memberId) {
         return admin.memberPoints(a, memberId);

@@ -6,8 +6,8 @@ import ProductTile from '../components/ProductTile'
 // 첫 화면: 큰 화보(3장, 6초마다 넘어가요) → 컬렉션(카테고리 4개) → 새로 들어온 상품 → 브랜드 이야기
 const SLIDES = [
   { img: '/images/brand/hero-meadow.webp', eyebrow: 'SEASONAL EDIT', title: ['AUTUMN', 'COLLECTION'], text: 'Timeless pieces for everyday life,\nselected by Slow Archive.', to: '/shop' },
-  { img: '/images/brand/hero-living.webp', eyebrow: 'KNIT EDIT', title: ['QUIET', 'WARMTH'], text: '캐시미어와 울로 짠 부드러운 니트.\n느린 하루에 어울리는 온도.', to: '/category/KNIT' },
-  { img: '/images/brand/hero-cafe.webp', eyebrow: 'SHIRT EDIT', title: ['EVERYDAY', 'SHIRTS'], text: '혼자 입어도, 겹쳐 입어도\n오래 손이 가는 셔츠.', to: '/category/SHIRT' },
+  { img: '/images/brand/hero-living.webp', eyebrow: 'KNIT EDIT', title: ['QUIET', 'WARMTH'], text: 'Soft knits in cashmere and wool,\nmade for slower days.', to: '/category/KNIT' },
+  { img: '/images/brand/hero-cafe.webp', eyebrow: 'SHIRT EDIT', title: ['EVERYDAY', 'SHIRTS'], text: 'Worn alone or layered,\nthe shirts you keep reaching for.', to: '/category/SHIRT' },
 ]
 const COLLECTION = [
   { code: 'OUTER', label: 'OUTER', ko: '아우터' },

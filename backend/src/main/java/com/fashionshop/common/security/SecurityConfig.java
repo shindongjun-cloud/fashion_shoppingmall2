@@ -39,7 +39,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.GET, "/api/common-codes", "/api/common-code-groups",
                         "/api/categories", "/api/products", "/api/products/*",
-                        "/api/csrf", "/api/terms/signup").permitAll()
+                        "/api/csrf", "/api/terms/signup", "/api/shop-info", "/api/terms/view/*").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/signup/code", "/api/auth/signup", "/api/auth/phone/code", "/api/auth/phone/verify",
                         "/api/auth/login", "/api/auth/logout", "/api/auth/find-id", "/api/auth/password-reset/code", "/api/auth/password-reset").permitAll()
                 // 내 계정 관리: 비밀번호·휴대폰·이메일·마케팅 동의·배송지
@@ -58,16 +58,18 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/guest/checkout", "/api/guest/orders", "/api/guest/lookup", "/api/guest/logout").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/guest/me").hasRole("GUEST")
                 // 주문서·주문 만들기·주문 목록·배송지: 회원만
-                .requestMatchers(HttpMethod.GET, "/api/checkout", "/api/orders").hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.GET, "/api/checkout", "/api/orders", "/api/me/order-summary").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/me/addresses", "/api/orders", "/api/me/guest-orders/claim").hasRole("CUSTOMER")
                 // 주문 1건·결제·확정·못 받았어요: 회원 + 비회원(자기 주문 1건, 서비스가 고객ID로 확인)
                 .requestMatchers(HttpMethod.GET, "/api/orders/*", "/api/payments/*/status").hasAnyRole("CUSTOMER", "GUEST")
                 .requestMatchers(HttpMethod.POST, "/api/orders/*/abandon", "/api/orders/*/payment", "/api/orders/*/confirm", "/api/orders/*/not-received",
                         "/api/payments/confirm", "/api/payments/fail").hasAnyRole("CUSTOMER", "GUEST")
                 // 관리자: 로그인은 누구나, 첫 설정은 설정 중 세션만, 나머지는 설정을 마친 관리자만
-                .requestMatchers(HttpMethod.POST, "/api/admin/login", "/api/admin/logout").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/admin/login", "/api/admin/logout", "/api/admin/login/code").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/admin/login-options").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/admin/me").hasAnyRole("ADMIN", "ADMIN_SETUP")
                 .requestMatchers("/api/admin/setup").hasRole("ADMIN_SETUP")
+                .requestMatchers(HttpMethod.POST, "/api/admin/reverify/code").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/admin/customers", "/api/admin/privacy-logs").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/admin/staff").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/staff/*/unlock", "/api/admin/staff/*/reissue").hasRole("ADMIN")
@@ -124,7 +126,10 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/admin/reviews/*/hide", "/api/admin/reviews/*/unhide", "/api/admin/reviews/*/reply").hasRole("ADMIN")
                 // 혜택
                 .requestMatchers(HttpMethod.GET, "/api/me/benefits").hasRole("CUSTOMER")
-                .requestMatchers(HttpMethod.GET, "/api/admin/coupons", "/api/admin/coupons/*/issues", "/api/admin/points", "/api/admin/points/members/*").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/admin/coupons", "/api/admin/coupons/*/issues", "/api/admin/points", "/api/admin/points/members/*",
+                        "/api/admin/points/search").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/admin/members/overview", "/api/admin/members/order-members", "/api/admin/members/logins",
+                        "/api/admin/refunds", "/api/admin/payment-cancels").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/coupons", "/api/admin/coupons/*/status", "/api/admin/coupons/*/issue", "/api/admin/coupon-issues/*/revoke",
                         "/api/admin/points/members/*/grant", "/api/admin/points/members/*/deduct").hasRole("ADMIN")
                 // 할인 행사 (2026-12-17)

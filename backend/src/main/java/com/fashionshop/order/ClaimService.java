@@ -91,6 +91,7 @@ public class ClaimService {
     @Transactional(readOnly = true)
     public ClaimForm form(long memberId, String orderNo) {
         long orderId = ownOrder(memberId, orderNo, false);
+        LocalDateTime now = jdbc.sql("SELECT NOW(3)").query(LocalDateTime.class).single();   // DB 시계 기준
         Map<String, Object> o = jdbc.sql("""
                 SELECT o.coupon_discount_amount, o.point_used_amount, p.return_one_way_fee, p.base_shipping_fee, p.free_shipping_threshold_amount,
                        a.recipient_name_encrypted, a.recipient_phone_encrypted, a.zip_code, a.road_address, a.detail_address_encrypted
@@ -124,7 +125,7 @@ public class ClaimService {
             else if (st.equals("ORDER_ITEM_STATUS.SHIPPED")) blocked = "배송 중이에요. 받으신 뒤 반품을 신청해 주세요";
             else if (st.equals("ORDER_ITEM_STATUS.CONFIRMED")) blocked = "구매 확정된 상품이에요. 문제가 있으면 고객센터로 문의해 주세요";
             else if (!truthy(r.get("is_returnable")) && returnState) blocked = (String) r.get("return_limit_reason");
-            else if (returnState && sellerDeadline != null && LocalDateTime.now().isAfter(sellerDeadline)) blocked = "신청 기한이 지났어요";
+            else if (returnState && sellerDeadline != null && now.isAfter(sellerDeadline)) blocked = "신청 기한이 지났어요";
             boolean returnable = blocked == null && returnState;
             List<SkuOption> options = returnable ? exchangeOptions(((Number) r.get("product_id")).longValue(), ((Number) r.get("sku_id")).longValue()) : List.of();
             items.add(new ClaimableItem(((Number) r.get("order_item_seq")).intValue(), (String) r.get("product_name"), (String) r.get("color_name"),
@@ -218,7 +219,7 @@ public class ClaimService {
         if (exchange && !seller && !"SIZE_MISFIT".equals(code)) {
             throw new BusinessRuleException("교환은 사이즈가 맞지 않을 때(1번 무료)와 상품 문제일 때만 돼요. 다른 사유는 반품 뒤 다시 주문해 주세요");
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = jdbc.sql("SELECT CURDATE()").query(LocalDate.class).single();   // DB 시계 기준 (다른 기한 계산과 같게)
         LocalDate fact = null;
         if (seller) {
             fact = req.factKnownDate() == null ? today : req.factKnownDate();
