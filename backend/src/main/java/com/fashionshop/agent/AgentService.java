@@ -83,7 +83,7 @@ public class AgentService {
                            AND k.grace_until_at > NOW(3)) AS rotating,
                        (SELECT COUNT(*) FROM member_agent_grant g WHERE g.agent_client_id = c.agent_client_id AND g.status = 'AGENT_GRANT_STATUS.ACTIVE') AS grants,
                        (SELECT COUNT(*) FROM cart_item ci JOIN member_agent_grant g ON g.agent_grant_id = ci.first_agent_grant_id
-                         WHERE g.agent_client_id = c.agent_client_id AND ci.is_agent_managed = 1) AS lines
+                         WHERE g.agent_client_id = c.agent_client_id AND ci.is_agent_managed = 1) AS cart_lines
                   FROM agent_client c ORDER BY c.agent_client_id DESC""")
                 .query((rs, i) -> new ClientRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
                         code(rs.getString(6)), code(rs.getString(7)), code(rs.getString(8)), rs.getString(9), ts(rs.getTimestamp(10)),

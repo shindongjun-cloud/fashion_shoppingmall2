@@ -1,5 +1,8 @@
 package com.fashionshop.demo;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -22,15 +25,26 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.fashionshop.admin.AdminCustomerService;
 import com.fashionshop.admin.AdminSessionService.ActiveAdmin;
+import com.fashionshop.agent.AgentService;
+import com.fashionshop.benefit.AdminBenefitService;
+import com.fashionshop.benefit.AdminBenefitService.PolicyForm;
+import com.fashionshop.benefit.AdminBenefitService.TargetForm;
+import com.fashionshop.benefit.AdminPromotionService;
+import com.fashionshop.benefit.AdminPromotionService.ActionRequest;
+import com.fashionshop.benefit.AdminPromotionService.ProductsRequest;
+import com.fashionshop.benefit.AdminPromotionService.PromotionForm;
 import com.fashionshop.benefit.BenefitJobs;
 import com.fashionshop.benefit.BenefitService.CouponOption;
 import com.fashionshop.cart.CartService;
 import com.fashionshop.common.SeedGate;
+import com.fashionshop.common.crypto.CryptoService;
 import com.fashionshop.common.db.DbClock;
 import com.fashionshop.customer.CustomerAccountService.AddressForm;
 import com.fashionshop.customer.CustomerSessionService;
 import com.fashionshop.inventory.AdminInventoryService;
+import com.fashionshop.order.AdminOrderQueryService;
 import com.fashionshop.order.AdminOrderService;
 import com.fashionshop.order.AdminReturnService;
 import com.fashionshop.order.AdminShippingService;
@@ -51,6 +65,8 @@ import com.fashionshop.review.ReviewService.ReviewForm;
  * 적립금·쿠폰·재고 기록이 모두 그날 날짜로 실제 규칙대로 남아요.
  * 모든 일은 시각 순서대로 한 줄로 처리해요(적립금 잔액·재고 원장이 순서대로 쌓이게). 오늘 이후의 일은 만들지 않아요 → 최근 주문은 배송 중 등으로 남아요.
  * 만드는 동안에는 정기 작업을 멈추고({@link SeedGate}), 자동 구매 확정·적립금/쿠폰 만료는 매일 새벽 일로 직접 돌려요.
+ * 운영 일도 같이 만들어요: 할인 행사(계절별 8개), 쿠폰(매달 회원 쿠폰·불량 보상), 담아 두기만 한 장바구니, 평일 관리자 접속,
+ * 고객 상담 메모·개인정보 열람 기록, 사진 리뷰, 월말 재고 실사·불량 조정(다른 관리자 승인). AI 에이전트는 이용 약관이 오늘 시작이라 오늘 출시로 만들어요.
  * 한계: 지금 탈퇴·정지 상태인 회원은 주문하지 않아요(고객 기록을 먼저 다 만든 뒤에 주문을 만들어서). 주소는 지금 있는 배송지를 써요.
  */
 @Component
@@ -88,11 +104,18 @@ public class DemoHistorySeeder {
     private final CustomerSessionService sessions;
     private final AdminInventoryService inventory;
     private final BenefitJobs benefitJobs;
+    private final AdminPromotionService promos;
+    private final AdminBenefitService coupons;
+    private final AdminOrderQueryService orderQuery;
+    private final AdminCustomerService customers;
+    private final AgentService agents;
+    private final CryptoService crypto;
 
     public DemoHistorySeeder(JdbcClient jdbc, TransactionTemplate tx, DbClock clock, CartService cart, OrderService orders, PaymentService payments,
                              AdminOrderService adminOrders, AdminShippingService shipping, ReviewService reviews, ClaimService claims,
                              AdminReturnService returns, GuestOrderService guests, CustomerSessionService sessions, AdminInventoryService inventory,
-                             BenefitJobs benefitJobs) {
+                             BenefitJobs benefitJobs, AdminPromotionService promos, AdminBenefitService coupons, AdminOrderQueryService orderQuery,
+                             AdminCustomerService customers, AgentService agents, CryptoService crypto) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.clock = clock;
@@ -108,6 +131,12 @@ public class DemoHistorySeeder {
         this.sessions = sessions;
         this.inventory = inventory;
         this.benefitJobs = benefitJobs;
+        this.promos = promos;
+        this.coupons = coupons;
+        this.orderQuery = orderQuery;
+        this.customers = customers;
+        this.agents = agents;
+        this.crypto = crypto;
     }
 
     // ------------------------------------------------------------------ 일정표
@@ -158,6 +187,14 @@ public class DemoHistorySeeder {
     private final Map<String, Integer> counts = new HashMap<>();
     private final Map<String, Integer> failures = new HashMap<>();
     private long tracking = 600_000_000_000L;
+    /** 둘째 관리자: 재고 조정 승인 (만든 사람과 다른 관리자) */
+    private ActiveAdmin admin2;
+    private String regularCoupon;
+    private String compensationCoupon;
+    /** 관리자 사무실 IP (허용 IP 세션이어야 개인정보를 볼 수 있어요, AD-48) */
+    private static final String OFFICE_IP = "121.134.10.25";
+    /** 상품 사진 폴더 (리뷰 사진으로 씀). 백엔드는 backend/ 에서 실행해요 */
+    private static final Path PUBLIC = Path.of("..", "frontend", "public");
 
     /** 돌려준 값 = 만든 주문 수 (주문이 이미 있으면 0) */
     public int seed(long adminId) {
@@ -167,7 +204,11 @@ public class DemoHistorySeeder {
         admin = new ActiveAdmin(adminId, 0, "SUPER", true, false, true, true);
         end = LocalDateTime.now().minusMinutes(10);
         load();
+        long a2 = jdbc.sql("SELECT admin_id FROM admin WHERE admin_type = 'ADMIN_TYPE.STAFF' AND admin_id <> ? ORDER BY admin_id LIMIT 1")
+                .param(adminId).query(Long.class).optional().orElse(adminId);
+        admin2 = new ActiveAdmin(a2, 0, "SUPER", true, false, true, true);
         planDays();
+        planOperations();
 
         SeedGate.set(true);
         DemoTossGateway.seeding.set(true);
@@ -190,6 +231,12 @@ public class DemoHistorySeeder {
         } finally {
             DemoTossGateway.seeding.remove();
             SeedGate.set(false);
+        }
+        try {
+            launchAgentToday();
+        } catch (RuntimeException ex) {
+            failures.merge("AI 에이전트", 1, Integer::sum);
+            log.warn("[데모 운영 기록] AI 에이전트 만들기 실패: {}", ex.getMessage());
         }
         log.info("[데모 운영 기록] 끝 ({}초). 성공 {}", (System.currentTimeMillis() - started) / 1000, counts);
         if (!failures.isEmpty()) log.warn("[데모 운영 기록] 실패 {} (위 경고 참고, 재고 부족·조건 안 맞음은 그 일만 건너뛰어요)", failures);
@@ -246,7 +293,12 @@ public class DemoHistorySeeder {
                 LocalDateTime t = day.atTime(hour(), r.nextInt(60), r.nextInt(60));
                 at(t, "로그인", () -> {
                     Member m = pickMember(t);
-                    if (m != null) sessions.loginAfterSignup(m.id(), m.ip());
+                    if (m == null) return;
+                    sessions.loginAfterSignup(m.id(), m.ip());
+                    if (r.nextDouble() < 0.35) {   // 사지는 않고 담아 두기만
+                        LocalDateTime ct = t.plusMinutes(3 + r.nextInt(15));
+                        at(ct, "장바구니 담기", () -> browseCart(m, ct));
+                    }
                 });
             }
             // 신규 회원 첫 구매: 그날 가입한 회원의 절반쯤이 2주 안에 가입 쿠폰으로 첫 주문
@@ -258,6 +310,20 @@ public class DemoHistorySeeder {
             // 새벽 3시: 자동 구매 확정(배송 완료 7일) + 적립금·쿠폰 만료
             at(day.atTime(3, 0), "새벽 정기 작업", this::nightly);
             if (day.getDayOfWeek() == DayOfWeek.MONDAY) at(day.atTime(9, 30), "입고", this::restock);
+            boolean weekday = day.getDayOfWeek().getValue() <= 5;
+            if (weekday) {
+                // 평일 관리자 접속: 오전·오후 두 번 (세션은 최대 8시간, AD-25). 개인정보 열람은 이 세션에서
+                at(day.atTime(8, 40 + r.nextInt(15)), "관리자 접속", this::adminLogin);
+                at(day.atTime(12, r.nextInt(10)), "관리자 로그아웃", this::adminLogout);
+                at(day.atTime(13, r.nextInt(10)), "관리자 접속", this::adminLogin);
+                at(day.atTime(18, 30 + r.nextInt(20)), "관리자 로그아웃", this::adminLogout);
+            }
+            // 매달 1일 10시: 이달의 회원 쿠폰 (최근 60일 구매 회원)
+            if (day.getDayOfMonth() == 1 && day.getMonthValue() >= 2) at(day.atTime(10, 0), "정기 쿠폰 발급", this::issueRegularCoupons);
+            // 그달 마지막 평일 17시: 재고 실사·불량 조정
+            LocalDate next = day.plusDays(1);
+            while (next.getDayOfWeek().getValue() > 5) next = next.plusDays(1);
+            if (weekday && next.getMonthValue() != day.getMonthValue()) at(day.atTime(17, 0), "재고 조정", this::monthEndAdjust);
         }
     }
 
@@ -270,17 +336,17 @@ public class DemoHistorySeeder {
     }
 
     private void placeMember(LocalDateTime t, Member m) {
-        jdbc.sql("DELETE FROM cart_item WHERE member_id = ?").param(m.id()).update();   // 지난 장바구니가 섞이지 않게
         clock.travelTo(t.minusMinutes(5 + r.nextInt(20)));
         sessions.loginAfterSignup(m.id(), m.ip());
         clock.travelTo(t);
+        cart.selectAll(m.id(), false);   // 전에 담아 둔 상품은 남겨 두고 이번에 살 것만 선택 (결제하면 산 상품만 장바구니에서 빠져요)
         for (Sku k : pickSkus(t)) cart.add(m.id(), k.skuCode(), 1);
         var c = orders.checkout(m.id());
         if (!c.problems().isEmpty()) throw new IllegalStateException(String.join(", ", c.problems()));
         var addr = c.addresses().stream().filter(a -> a.shipping().available()).findFirst()
                 .orElseThrow(() -> new IllegalStateException("배송할 수 있는 주소가 없어요"));
         // 가입 쿠폰이 있으면 대부분 써요. 적립금은 가끔 (100원 단위, 결제 금액이 1,000원은 남게)
-        CouponOption coupon = c.benefits().coupons().stream().filter(CouponOption::usable).findFirst()
+        CouponOption coupon = c.benefits().coupons().stream().filter(CouponOption::usable).max(Comparator.comparingLong(CouponOption::discount))
                 .filter(x -> r.nextDouble() < 0.8).orElse(null);
         long discount = coupon == null ? 0 : coupon.discount();
         long point = 0;
@@ -353,6 +419,10 @@ public class DemoHistorySeeder {
     private void instruct(Flow f, LocalDateTime t) {
         var res = adminOrders.instruct(admin, List.of(f.orderNo));
         if (!res.failed().isEmpty()) throw new IllegalStateException("출고 지시 실패: " + res.failed());
+        if (!f.guest && r.nextDouble() < 0.02) {
+            consult(f, t.plusHours(1), "DELIVERY_ISSUE", r.nextBoolean() ? "PHONE" : "CHAT",
+                    "고객 문의: 언제 받을 수 있는지 → 오늘 출고 예정, 송장 등록되면 문자로 안내된다고 답변", "DELIVERY_ISSUE");
+        }
         f.shipmentNo = jdbc.sql("SELECT s.shipment_no FROM shipment s JOIN orders o USING (order_id) WHERE o.order_no = ? ORDER BY s.shipment_id LIMIT 1")
                 .param(f.orderNo).query(String.class).single();
         LocalDateTime packed = t.plusMinutes(30 + r.nextInt(90));
@@ -425,7 +495,8 @@ public class DemoHistorySeeder {
         String feel = DemoReviewTexts.sizeFeel(r);
         String text = DemoReviewTexts.content(r, (String) it.get("top_code"), rating, feel, (String) it.get("size_name"),
                 usedTexts.computeIfAbsent(productCode, k -> new HashSet<>()));
-        long id = reviews.write(f.customerId, new ReviewForm(f.orderNo, productCode, rating, feel, text), List.of());
+        List<byte[]> photos = r.nextDouble() < 0.25 ? photo(f.orderNo) : List.of();   // 4명 중 1명은 사진 리뷰
+        long id = reviews.write(f.customerId, new ReviewForm(f.orderNo, productCode, rating, feel, text), photos);
         if (rating <= 3 || r.nextInt(100) < 30) {
             LocalDateTime replyAt = dbNow().plusHours(4 + r.nextInt(30));
             at(replyAt, "리뷰 답변", () -> reviews.reply(admin, id, DemoReviewTexts.reply(r, rating)));
@@ -466,6 +537,12 @@ public class DemoHistorySeeder {
         var req = new ClaimRequest(exchange ? "EXCHANGE" : "RETURN", List.of(new RequestItem(itemSeq, exSku)), reason, detail, null, "DOOR");
         var done = claims.request(f.customerId, f.orderNo, req, defect ? List.of(JPEG) : List.of(), defect ? List.of("defect.jpg") : List.of());
         f.claimNo = done.claimNo();
+        if (defect) {
+            consult(f, dbNow().plusHours(1), "COMPLAINT", "PHONE", "불량 반품 접수 확인 전화: 봉제선 풀림 사진 확인, 회수 후 검수해서 환불하고 보상 쿠폰 드리기로 안내", "REFUND");
+        } else if (r.nextDouble() < 0.3) {
+            consult(f, dbNow().plusHours(2), "INQUIRY", r.nextBoolean() ? "CHAT" : "QNA",
+                    exchange ? "교환 문의: 바꿀 사이즈 재고 확인 → 회수 후 바로 보내드린다고 안내" : "반품 문의: 회수 일정·환불 시점(도착 후 3영업일 안) 안내", "INQUIRY");
+        }
         boolean isDefect = defect;
         boolean isExchange = exchange;
         LocalDateTime d0 = dbNow().toLocalDate().plusDays(1).atTime(10, 0);
@@ -493,6 +570,7 @@ public class DemoHistorySeeder {
             } else if (res.refundNo() == null) {
                 throw new IllegalStateException("환불이 안 생겼어요: " + res.message());
             }
+            if (isDefect && compensationCoupon != null) coupons.issue(admin, compensationCoupon, List.of(f.customerId), "불량 반품 보상 (" + f.claimNo + ")");
         });
     }
 
@@ -506,6 +584,7 @@ public class DemoHistorySeeder {
                 .query(Long.class).list();
         for (long id : due) orders.autoConfirm(id, JOB_BY);
         benefitJobs.runOnce();
+        cart.purgeExpired();
     }
 
     /** 월요일 아침: 남은 재고가 3개 이하인 SKU를 10개씩 입고 (물류센터별로 한 번에) */
@@ -519,6 +598,211 @@ public class DemoHistorySeeder {
                     .add(new AdminInventoryService.ReceiptLine(((Number) row.get("sku_id")).longValue(), 10, 0));
         }
         for (var e : byLocation.entrySet()) inventory.receive(admin, e.getKey(), e.getValue(), "정기 입고 (주간 재주문)");
+    }
+
+    // ------------------------------------------------------------------ 운영 일: 행사·쿠폰·관리자·재고·에이전트
+
+    /** 1년 동안의 할인 행사와 쿠폰 정책 (만드는 날 = 시작 며칠 전) */
+    private void planOperations() {
+        promotion(LocalDateTime.of(2026, 1, 5, 10, 0), "OPEN-KNIT-2026", "오픈 기념 니트 15%", "쇼핑몰 오픈 기념 니트 전 상품 15% 할인", "ALL", 15, "KNIT",
+                LocalDateTime.of(2026, 1, 7, 0, 0), LocalDateTime.of(2026, 2, 1, 0, 0));
+        promotion(LocalDateTime.of(2026, 2, 26, 14, 0), "SPRING-SHIRT-2026", "봄 셔츠 10%", "봄맞이 셔츠 10% 할인", "ALL", 10, "SHIRT",
+                LocalDateTime.of(2026, 3, 2, 0, 0), LocalDateTime.of(2026, 3, 23, 0, 0));
+        promotion(LocalDateTime.of(2026, 4, 28, 11, 0), "FAMILY-BOTTOM-2026", "가정의 달 회원 팬츠 15%", "가정의 달, 회원만 팬츠 15% 할인", "MEMBER", 15, "BOTTOM",
+                LocalDateTime.of(2026, 5, 1, 0, 0), LocalDateTime.of(2026, 5, 11, 0, 0));
+        promotion(LocalDateTime.of(2026, 7, 10, 15, 0), "SUMMER-OFF-2026", "여름 시즌오프 상의 20%", "여름 시즌오프, 상의 20% 할인", "ALL", 20, "TOP",
+                LocalDateTime.of(2026, 7, 15, 0, 0), LocalDateTime.of(2026, 8, 16, 0, 0));
+        promotion(LocalDateTime.of(2026, 9, 10, 10, 30), "FALL-ACC-2026", "가을 잡화 10%", "가을 잡화 10% 할인", "ALL", 10, "ACC",
+                LocalDateTime.of(2026, 9, 15, 0, 0), LocalDateTime.of(2026, 10, 1, 0, 0));
+        promotion(LocalDateTime.of(2026, 11, 16, 10, 0), "BLACK-FRIDAY-2026", "블랙프라이데이 아우터 25%", "블랙프라이데이 아우터 25% 할인", "ALL", 25, "OUTER",
+                LocalDateTime.of(2026, 11, 20, 0, 0), LocalDateTime.of(2026, 12, 1, 0, 0));
+        promotion(LocalDateTime.of(2026, 12, 11, 16, 0), "WINTER-OUTER-2026", "겨울 아우터 20%", "겨울 아우터 최대 20% 할인", "ALL", 20, "OUTER",
+                LocalDateTime.of(2026, 12, 15, 0, 0), LocalDateTime.of(2027, 1, 17, 0, 0));
+        promotion(LocalDateTime.of(2026, 12, 11, 16, 10), "MEMBER-KNIT-2026", "회원 전용 니트 10%", "회원만 니트 10% 추가 할인", "MEMBER", 10, "KNIT",
+                LocalDateTime.of(2026, 12, 15, 0, 0), LocalDateTime.of(2027, 1, 17, 0, 0));
+        at(LocalDateTime.of(2026, 1, 2, 10, 0), "쿠폰 정책", () -> {
+            compensationCoupon = coupons.createPolicy(admin, new PolicyForm("불량 보상 5,000원 쿠폰", "COMPENSATION", "AMOUNT", 5000, null, 0, false, 60,
+                    null, null, List.of(), "상품 불량·오배송 보상 · 할인 상품에도 사용 · 60일", "ORDER", true));
+            coupons.setPolicyStatus(admin, compensationCoupon, "START");
+        });
+        at(LocalDateTime.of(2026, 2, 1, 9, 0), "쿠폰 정책", () -> {
+            regularCoupon = coupons.createPolicy(admin, new PolicyForm("이달의 회원 10% 쿠폰", "REGULAR", "RATE", 10, 10_000L, 70_000, false, 30,
+                    null, null, List.of(new TargetForm(true, "CATEGORY", "ACC", true)), "7만 원 이상 · 최대 1만 원 · 액세서리 제외 · 30일", "ORDER", false));
+            coupons.setPolicyStatus(admin, regularCoupon, "START");
+        });
+    }
+
+    private void promotion(LocalDateTime made, String code, String name, String text, String target, int rate, String category,
+                           LocalDateTime start, LocalDateTime finish) {
+        at(made, "할인 행사", () -> {
+            promos.create(admin, new PromotionForm(code, name, text, target, "RATE", rate, start, finish));
+            promos.addProducts(admin, code, new ProductsRequest(null, category));
+            promos.act(admin, code, new ActionRequest("CONFIRM", null, null));
+        });
+    }
+
+    /** 매달 1일: 최근 60일 안에 산 회원에게 이달의 쿠폰 (월 1회, 이미 받았으면 건너뜀) */
+    private void issueRegularCoupons() {
+        if (regularCoupon == null) throw new IllegalStateException("정기 쿠폰 정책이 아직 없어요");
+        List<Long> ids = jdbc.sql("""
+                SELECT DISTINCT o.customer_id FROM orders o JOIN member m ON m.member_id = o.customer_id
+                 WHERE o.orderer_type = 'CUSTOMER_TYPE.MEMBER' AND o.paid_at > NOW(3) - INTERVAL 60 DAY AND m.status = 'MEMBER_STATUS.ACTIVE'
+                 ORDER BY o.customer_id""").query(Long.class).list();
+        for (int i = 0; i < ids.size(); i += 500) coupons.issue(admin, regularCoupon, ids.subList(i, Math.min(ids.size(), i + 500)), "이달의 회원 쿠폰 (최근 60일 구매 회원)");
+    }
+
+    /** 평일 아침 관리자 로그인 (사무실 IP, 2단계 인증 완료). 비밀번호 로그인 화면은 거치지 않고 세션만 남겨요 */
+    private void adminLogin() {
+        String by = "ADMIN:" + admin.adminId();
+        jdbc.sql("""
+                INSERT INTO admin_session (admin_id, session_token_hash, device_name, ip_hash, ip_masked, is_allowed_ip,
+                                           mfa_verified_at, last_activity_at, expires_at, created_by, updated_by)
+                VALUES (?, ?, ?, ?, ?, 1, NOW(3), NOW(3), NOW(3) + INTERVAL 8 HOUR, ?, ?)""")
+                .params(admin.adminId(), crypto.hash("demo-session:" + UUID.randomUUID()), "Chrome / Windows (사무실 PC)", crypto.hash("ip:" + OFFICE_IP),
+                        "121.134.10.***", by, by).update();
+        long sid = jdbc.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
+        admin = new ActiveAdmin(admin.adminId(), sid, admin.roleCode(), admin.superAdmin(), false, true, true);
+    }
+
+    private void adminLogout() {
+        jdbc.sql("""
+                UPDATE admin_session SET status = 'ADMIN_SESSION_STATUS.LOGGED_OUT', ended_at = NOW(3), last_activity_at = NOW(3), updated_by = ?
+                 WHERE admin_session_id = ? AND status = 'ADMIN_SESSION_STATUS.ACTIVE'""").params("ADMIN:" + admin.adminId(), admin.sessionId()).update();
+    }
+
+    /** 고객 상담: 근무 시간에 메모를 남기고(필요하면 연락처 확인 = 개인정보 열람 기록), 1~2시간 뒤 처리 완료 */
+    private void consult(Flow f, LocalDateTime when, String memoType, String channel, String content, String privacyReason) {
+        if (f.guest) return;
+        LocalDateTime w = workTime(when.plusMinutes(r.nextInt(50)).withSecond(r.nextInt(60)));   // 상담 시각이 딱 맞아떨어지지 않게
+        at(w, "상담 메모", () -> {
+            orderQuery.addMemo(admin, f.orderNo, memoType, channel, content);
+            if (privacyReason != null) customers.viewPrivacy(admin, f.customerId, privacyReason, null, null, OFFICE_IP);
+        });
+        at(w.plusMinutes(40 + r.nextInt(80)), "상담 처리", () -> {
+            int seq = jdbc.sql("SELECT MAX(m.memo_seq) FROM order_admin_memo m JOIN orders o ON o.order_id = m.order_id WHERE o.order_no = ?")
+                    .param(f.orderNo).query(Integer.class).single();
+            orderQuery.doneMemo(admin, f.orderNo, seq);
+        });
+    }
+
+    /** 평일 9:30~17:30, 점심(12~13시) 빼고로 옮겨요 (주말·밤이면 다음 평일 오전) */
+    private LocalDateTime workTime(LocalDateTime t) {
+        LocalDateTime x = t;
+        if (!x.toLocalTime().isBefore(LocalTime.of(12, 0)) && x.toLocalTime().isBefore(LocalTime.of(13, 15))) x = x.toLocalDate().atTime(13, 15).plusMinutes(r.nextInt(60));
+        if (x.toLocalTime().isAfter(LocalTime.of(17, 30))) x = x.toLocalDate().plusDays(1).atTime(9, 30).plusMinutes(r.nextInt(150));
+        if (x.toLocalTime().isBefore(LocalTime.of(9, 30))) x = x.toLocalDate().atTime(9, 30).plusMinutes(r.nextInt(150));
+        while (x.getDayOfWeek().getValue() > 5) x = x.toLocalDate().plusDays(1).atTime(9, 30).plusMinutes(r.nextInt(150));
+        return x.withSecond(r.nextInt(60));
+    }
+
+    /** 담아 두기만: 1~2개 (품절이면 그 상품만 건너뜀) */
+    private void browseCart(Member m, LocalDateTime t) {
+        int added = 0;
+        for (Sku k : pickSkus(t)) {
+            try {
+                cart.add(m.id(), k.skuCode(), 1);
+                added++;
+            } catch (RuntimeException ignored) {
+                // 품절·판매 중지면 그 상품만 빼요
+            }
+        }
+        if (added == 0) throw new IllegalStateException("담을 수 있는 상품이 없었어요");
+    }
+
+    /** 월말 재고 실사: 1개 모자람 + 검수 중 오염 1개 → 둘 다 다른 관리자가 승인해야 원장에 반영 (40분 뒤) */
+    private void monthEndAdjust() {
+        List<Map<String, Object>> rows = jdbc.sql("""
+                SELECT b.sku_id, b.stock_location_id FROM stock_balance b JOIN sku k ON k.sku_id = b.sku_id
+                 WHERE b.grade_type = 'STOCK_GRADE.NORMAL' AND k.status = 'SALE_STATUS.ON_SALE' AND b.on_hand_quantity - b.reserved_quantity >= 5
+                 ORDER BY RAND(?) LIMIT 2""").param(r.nextInt(1_000_000)).query().listOfRows();
+        if (rows.size() < 2) throw new IllegalStateException("조정할 재고가 없어요");
+        String a = inventory.adjust(admin, "STOCKTAKE_DIFF", num(rows.get(0), "sku_id"), num(rows.get(0), "stock_location_id"), null, "NORMAL", null, -1,
+                "월말 재고 실사: 전산 수량보다 1개 적음 (분실 추정)");
+        String b = inventory.adjust(admin, "DAMAGED", num(rows.get(1), "sku_id"), num(rows.get(1), "stock_location_id"), null, "NORMAL", null, 1,
+                "검수 중 오염 발견 (원단 얼룩), 판매 불가");
+        at(dbNow().plusMinutes(40), "재고 조정 승인", () -> {
+            inventory.approve(admin2, a);
+            inventory.approve(admin2, b);
+        });
+    }
+
+    private static long num(Map<String, Object> row, String key) {
+        return ((Number) row.get(key)).longValue();
+    }
+
+    /** 리뷰 사진 자리: 그 상품의 상세 사진 1장 (없으면 사진 없이) */
+    private List<byte[]> photo(String orderNo) {
+        String url = jdbc.sql("""
+                SELECT oi.image_url FROM order_item oi JOIN orders o ON o.order_id = oi.order_id
+                 WHERE o.order_no = ? AND oi.status = 'ORDER_ITEM_STATUS.CONFIRMED' ORDER BY oi.order_item_seq LIMIT 1""")
+                .param(orderNo).query(String.class).optional().orElse(null);
+        if (url == null || !url.startsWith("/")) return List.of();
+        Path dir = PUBLIC.resolve(url.substring(1)).getParent();
+        try (var files = Files.list(dir)) {
+            List<Path> list = files.filter(p -> p.toString().endsWith(".webp")).sorted().toList();
+            if (list.isEmpty()) return List.of();
+            return List.of(Files.readAllBytes(list.get(list.size() - 1)));
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    /**
+     * AI 에이전트: 이용 약관이 오늘 시작이라(V34) 오늘 출시한 것으로 만들어요.
+     * 등록 → 승인 → 키 발급 → 회원 12명 연결(장바구니 담기 단계) → 에이전트가 1~2개 담기 → 1명은 철회. 약관 시작 뒤부터 지금 사이 시각으로
+     */
+    private void launchAgentToday() {
+        if (jdbc.sql("SELECT COUNT(*) FROM agent_client").query(Long.class).single() > 0) return;
+        LocalDateTime termsAt = jdbc.sql("""
+                SELECT MAX(start_at) FROM terms WHERE terms_type = 'TERMS_TYPE.AGENT' AND status = 'TERMS_STATUS.FINAL'""")
+                .query(LocalDateTime.class).optional().orElse(null);
+        LocalDateTime now = LocalDateTime.now();
+        if (termsAt == null || !termsAt.plusMinutes(3).isBefore(now)) throw new IllegalStateException("에이전트 약관이 아직 시작 전이에요");
+        long span = java.time.Duration.between(termsAt.plusMinutes(1), now.minusMinutes(1)).getSeconds();
+        String[] key = new String[2];
+        tx.executeWithoutResult(s -> {
+            clock.travelTo(termsAt.plusMinutes(1));
+            key[0] = agents.register(admin, new AgentService.NewClient("스타일메이트 AI", "(주)스타일메이트", "partner@stylemate.example",
+                    "https://stylemate.example/callback", "EDIT_CART", "PARTNER"));
+            agents.approve(admin, key[0]);
+            key[1] = agents.issueKey(admin, key[0]).apiKey();
+        });
+        List<Member> active = members.stream().filter(m -> jdbc.sql("SELECT status FROM member WHERE member_id = ?").param(m.id()).query(String.class).single()
+                .equals("MEMBER_STATUS.ACTIVE")).toList();
+        int connected = 0;
+        for (int i = 0; i < 12 && !active.isEmpty(); i++) {
+            Member m = active.get(r.nextInt(active.size()));
+            LocalDateTime t = termsAt.plusMinutes(1).plusSeconds(span * (i + 1) / 14);
+            try {
+                tx.executeWithoutResult(s -> {
+                    clock.travelTo(t);
+                    String redirect = agents.connect(m.id(), key[0], "EDIT_CART", 90, 10, "demo").redirectTo();
+                    String refresh = redirect.replaceAll(".*refresh_token=([^&]+).*", "$1");
+                    var caller = agents.caller(key[1], "52.78.10.20");
+                    String at = (String) agents.token(caller, refresh).get("accessToken");
+                    var grant = agents.grant(caller, "Bearer " + at);
+                    for (Sku k : pickSkus(t)) {
+                        var res = agents.add(caller, grant, k.skuCode(), 1);   // 품절 등으로 거절되면 그 상품만 빠져요 (거절도 기록에 남아요)
+                        if (!res.ok()) log.info("[데모 운영 기록] 에이전트 담기 거절: {}", res.message());
+                    }
+                });
+                connected++;
+                counts.merge("AI 에이전트 연결", 1, Integer::sum);
+            } catch (RuntimeException ex) {
+                failures.merge("AI 에이전트 연결", 1, Integer::sum);
+                log.warn("[데모 운영 기록] 에이전트 연결 실패: {}", ex.getMessage());
+            }
+        }
+        if (connected > 0) {
+            var g = jdbc.sql("""
+                    SELECT member_id, agent_grant_id FROM member_agent_grant WHERE status = 'AGENT_GRANT_STATUS.ACTIVE' ORDER BY agent_grant_id LIMIT 1""")
+                    .query().singleRow();
+            tx.executeWithoutResult(s -> {
+                clock.travelTo(now.minusSeconds(30));
+                agents.revokeMine(num(g, "member_id"), num(g, "agent_grant_id"));   // 써 보고 철회한 회원 1명
+            });
+        }
+        log.info("[데모 운영 기록] AI 에이전트 '스타일메이트 AI' 오늘 출시: 회원 {}명 연결", connected);
     }
 
     // ------------------------------------------------------------------ 고르기

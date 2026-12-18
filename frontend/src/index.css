@@ -943,6 +943,7 @@ table.info th, table.info td { padding: 10px 12px; border: 1px solid #eee; }
   background: var(--ad-bg); color: var(--ad-ink); font-family: 'Noto Sans KR', system-ui, 'Malgun Gothic', sans-serif; font-size: 14px;
 }
 .admin a { color: inherit; }
+.admin a.btn-dark { color: #fff; }   /* 링크로 만든 진한 버튼: 위 규칙이 글자색을 덮어 글자가 안 보이던 것 */
 .admin-head { position: sticky; top: 0; z-index: 30; height: var(--ad-top); box-sizing: border-box; display: flex; align-items: center; gap: 14px;
   background: #fff; border-bottom: 1px solid var(--ad-line); padding: 0 20px; }
 .admin-logo { font-weight: 700; letter-spacing: 0.08em; text-decoration: none; color: var(--ad-ink) !important; font-size: 1.02rem; white-space: nowrap; }

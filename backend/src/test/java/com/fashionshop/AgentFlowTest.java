@@ -46,6 +46,8 @@ class AgentFlowTest extends AdminOrderTestBase {
                 .hasMessageContaining("https://");
         // 최고 관리자만
         assertThatThrownBy(() -> agents.clients(cs)).hasMessageContaining("최고 관리자");
+        // 목록이 실제로 열려요 (예전에 별칭 lines가 MySQL 예약어라 500이 났어요)
+        assertThat(agents.clients(superA)).extracting(AgentService.ClientRow::clientCode).contains(code, pending);
 
         var key = agents.issueKey(superA, code);
         assertThat(key.apiKey()).startsWith("ak_live_");

@@ -260,6 +260,8 @@ public class DemoDataRunner implements ApplicationRunner {
     private void seedPromotions() {
         if (!demoPromotions) return;
         if (jdbc.sql("SELECT COUNT(*) FROM promotion").query(Long.class).single() > 0) return;
+        // 1년 운영 기록을 만들 새 DB면 행사도 그 기록 안에서 날짜별로 만들어요 (DemoHistorySeeder)
+        if (historySeeder != null && demoHistory && jdbc.sql("SELECT COUNT(*) FROM orders").query(Long.class).single() == 0) return;
         var staff = jdbc.sql("SELECT admin_id FROM admin WHERE admin_type = 'ADMIN_TYPE.STAFF' ORDER BY admin_id LIMIT 1").query(Long.class).list();
         if (staff.isEmpty()) return;
         String by = "ADMIN:" + staff.get(0);

@@ -7,6 +7,10 @@ import {
 } from '../api/stats'
 import { daysAgo, monthsAgo, shortDt, won, ymd } from './orderQuery'
 
+/** 빼는 금액(쿠폰·적립금·환불): 0이면 "-0원" 대신 "0원" */
+const minus = (n: number) => (n ? '-' : '') + won(n)
+const MEMBER_STATUS: Record<string, string> = { ACTIVE: '정상', SUSPENDED: '이용 정지', WITHDRAW_REQUESTED: '탈퇴 신청', WITHDRAWN: '탈퇴' }
+
 const TABS = [
   { value: 'today', label: '통계 대시보드' }, { value: 'sales', label: '매출 분석' }, { value: 'products', label: '상품 분석' },
   { value: 'carts', label: '장바구니 분석' }, { value: 'buyers', label: '구매액 상위 회원' },
@@ -137,15 +141,15 @@ function Sales() {
               {rows.map((r) => (
                 <tr key={r.period}>
                   <td>{r.period}</td><td className="num">{r.orders}</td><td className="num">{r.items}</td><td className="num">{won(r.itemsTotal)}</td>
-                  <td className="num">-{won(r.coupon)}</td><td className="num">-{won(r.point)}</td><td className="num">{won(r.shipping)}</td>
-                  <td className="num">{won(r.paid)}</td><td className="num bad">-{won(r.refunded)}</td><td className="num"><b>{won(r.net)}</b></td>
+                  <td className="num">{minus(r.coupon)}</td><td className="num">{minus(r.point)}</td><td className="num">{won(r.shipping)}</td>
+                  <td className="num">{won(r.paid)}</td><td className="num bad">{minus(r.refunded)}</td><td className="num"><b>{won(r.net)}</b></td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr><th>합계</th><td className="num">{sum('orders')}</td><td className="num">{sum('items')}</td><td className="num">{won(sum('itemsTotal'))}</td>
-                <td className="num">-{won(sum('coupon'))}</td><td className="num">-{won(sum('point'))}</td><td className="num">{won(sum('shipping'))}</td>
-                <td className="num">{won(sum('paid'))}</td><td className="num bad">-{won(sum('refunded'))}</td><td className="num"><b>{won(sum('net'))}</b></td></tr>
+                <td className="num">{minus(sum('coupon'))}</td><td className="num">{minus(sum('point'))}</td><td className="num">{won(sum('shipping'))}</td>
+                <td className="num">{won(sum('paid'))}</td><td className="num bad">{minus(sum('refunded'))}</td><td className="num"><b>{won(sum('net'))}</b></td></tr>
             </tfoot>
           </table>
         </div>
@@ -270,8 +274,8 @@ function Buyers() {
             <tbody>
               {rows.map((b) => (
                 <tr key={b.memberId}>
-                  <td>{b.rank}</td><td><Link to={`/admin/points?member=${b.memberId}`}>{b.name ?? '-'} #{b.memberId}</Link></td><td>{b.status}</td>
-                  <td className="num">{b.orders}</td><td className="num">{won(b.paid)}</td><td className="num bad">-{won(b.refunded)}</td>
+                  <td>{b.rank}</td><td><Link to={`/admin/points?member=${b.memberId}`}>{b.name ?? '-'} #{b.memberId}</Link></td><td>{MEMBER_STATUS[b.status] ?? b.status}</td>
+                  <td className="num">{b.orders}</td><td className="num">{won(b.paid)}</td><td className="num bad">{minus(b.refunded)}</td>
                   <td className="num"><b>{won(b.net)}</b></td><td>{b.lastPaidAt && shortDt(b.lastPaidAt)}</td>
                 </tr>
               ))}

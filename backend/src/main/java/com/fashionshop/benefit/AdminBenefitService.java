@@ -210,7 +210,7 @@ public class AdminBenefitService {
                 .query().listOfRows().stream().findFirst().orElseThrow(() -> new BusinessRuleException("쿠폰 정책을 찾을 수 없어요"));
         if (!"COUPON_POLICY_STATUS.ISSUING".equals(p.get("status"))) throw new BusinessRuleException("발급 중인 쿠폰만 줄 수 있어요 (먼저 [발급 시작])");
         String by = actor(admin);
-        LocalDate today = LocalDate.now();
+        LocalDate today = jdbc.sql("SELECT CURDATE()").query(LocalDate.class).single();   // DB 날짜 기준 (발급 회차: 생일 = 연, 정기 = 월)
         int ok = 0;
         List<String> skipped = new ArrayList<>();
         for (long m : memberIds.stream().distinct().toList()) {
