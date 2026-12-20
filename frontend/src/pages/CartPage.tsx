@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ApiError } from '../api/auth'
 import type { CartLine } from '../api/cart'
@@ -11,9 +11,15 @@ import { useCart } from '../cart/CartContext'
 export default function CartPage() {
   const { me } = useAuth()
   const navigate = useNavigate()
-  const { cart, loading, mergeNotice, clearMergeNotice, update, selectAll, remove } = useCart()
+  const { cart, loading, mergeNotice, clearMergeNotice, update, selectAll, remove, refresh } = useCart()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  // 들어올 때마다 서버 장바구니를 다시 읽어요. 화면을 연 뒤 AI 에이전트가 담거나 뺀 상품도 보이게
+  // (장바구니는 사이트를 열 때 한 번 읽어 두고 함께 쓰는 값이라, 다시 읽지 않으면 바깥에서 바뀐 걸 몰라요)
+  useEffect(() => {
+    if (me) refresh().catch(() => { /* 실패하면 갖고 있던 값을 그대로 보여 줘요 */ })
+  }, [me, refresh])
 
   const run = async (job: () => Promise<void>) => {
     setBusy(true)

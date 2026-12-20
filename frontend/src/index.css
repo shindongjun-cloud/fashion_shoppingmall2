@@ -601,7 +601,18 @@ table.info th, table.info td { padding: 10px 12px; border: 1px solid #eee; }
 .cart-agent { font-size: 12px; color: #3a5bd9; margin: 4px 0 0; }
 .api-key { display: block; word-break: break-all; background: #f5f5f5; padding: 8px; border-radius: 4px; margin: 6px 0; }
 /* AI 에이전트 체험 (/agent/demo) */
+.agent-demo-entry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px;
+  border: 1px solid #ddd5cb; background: #faf8f4; font-size: 0.88rem; margin: 0 0 16px; }
+.agent-demo-entry .btn-sub { width: auto; margin: 0; padding: 8px 16px; text-decoration: none; white-space: nowrap; }
 .agent-demo { max-width: 880px; margin: 0 auto; }
+.agent-demo-auto { position: sticky; top: 80px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  background: #faf8f4; border: 1px solid #ddd5cb; padding: 14px 18px; margin: 14px 0; }
+.agent-demo-auto > div { flex: 1 1 360px; }
+.agent-demo-auto p { margin: 4px 0 0; }
+.agent-demo-auto .btn-main, .agent-demo-auto .btn-sub { width: auto; margin: 0; padding: 9px 18px; white-space: nowrap; }
+.agent-demo-auto.running { border-color: #3a2f28; box-shadow: 0 6px 18px rgba(43, 36, 32, 0.08); }
+.agent-demo-auto-now { flex-basis: 100%; font-weight: 600; color: #3a2f28; }
+.agent-demo-step { scroll-margin-top: 200px; }
 .agent-demo-step { background: #fff; border: 1px solid #e5e5e5; padding: 18px 20px; margin: 14px 0; }
 .agent-demo-step h2 { font-size: 1.05rem; margin: 0 0 4px; }
 .agent-demo-step h2 small { font-size: 0.75rem; color: #2f7a2f; font-weight: 500; }
@@ -626,6 +637,8 @@ table.info th, table.info td { padding: 10px 12px; border: 1px solid #eee; }
 @media (max-width: 760px) {
   .agent-demo-step { padding: 14px 12px; }
   .agent-demo-cards { grid-template-columns: repeat(2, 1fr); }
+  .agent-demo-auto { top: 100px; padding: 12px; }
+  .agent-demo-auto.running .hint { display: none; }   /* 휴대폰: 도는 동안엔 지금 하는 일만 */
 }
 
 .api-doc { background: #f7f7f7; padding: 12px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; }

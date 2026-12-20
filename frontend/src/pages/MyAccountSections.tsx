@@ -153,8 +153,14 @@ export function AgentGrantsBox() {
   if (!list) return null
   return (
     <section className="my-agents">
-      <h2>연결한 AI 에이전트 {demo && <Link to="/agent/demo" className="small-link">AI 에이전트 체험하기 →</Link>}</h2>
-      {msg && <p className={msg.ok ? 'welcome' : 'form-error'}>{msg.text}</p>}
+      <h2>연결한 AI 에이전트</h2>
+      {demo && (   // 데모 모드에서만. 제목은 마이 페이지에서 숨겨지므로 제목 밖에 둬요
+        <p className="agent-demo-entry">
+          버튼으로 에이전트 연결 → 상품 검색 → 장바구니 담기 → 철회까지 직접 해 볼 수 있어요.{' '}
+          <Link to="/agent/demo" className="btn-sub">AI 에이전트 체험하기 →</Link>
+        </p>
+      )}
+      {msg &&<p className={msg.ok ? 'welcome' : 'form-error'}>{msg.text}</p>}
       {list.length === 0 ? <p className="hint">연결한 에이전트가 없어요. 에이전트 서비스에서 "쇼핑몰 연결"을 누르면 여기서 동의해요.</p> : (
         <table className="info"><tbody>
           {list.map((g) => (
