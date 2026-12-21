@@ -6,7 +6,7 @@ services:
     image: mysql:8.4
     container_name: shop-mysql
     ports:
-      - "3308:3306"   # 3306은 다른 MySQL과 겹칠 수 있고, 3307은 SQL 시험용 컨테이너가 써요
+      - "127.0.0.1:3308:3306"   # 내 PC 안에서만 접속(2026-12-21). 3306은 다른 MySQL과 겹칠 수 있고, 3307은 SQL 시험용 컨테이너가 써요
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: shop
@@ -32,8 +32,8 @@ services:
     image: axllent/mailpit:latest
     container_name: shop-mailpit
     ports:
-      - "1025:1025"   # SMTP (백엔드가 보내는 곳)
-      - "8025:8025"   # 메일함 화면
+      - "127.0.0.1:1025:1025"   # SMTP (백엔드가 보내는 곳)
+      - "127.0.0.1:8025:8025"   # 메일함 화면 (내 PC 안에서만)
     environment:
       TZ: Asia/Seoul
       MP_MAX_MESSAGES: 2000

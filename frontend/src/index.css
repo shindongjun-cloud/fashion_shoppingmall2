@@ -1067,6 +1067,80 @@ table.info th, table.info td { padding: 10px 12px; border: 1px solid #eee; }
 .dash-bars i { display: block; width: 100%; max-width: 34px; background: #c9d7ff; border-radius: 4px 4px 0 0; min-height: 2px; }
 .dash-bars div.today i { background: var(--ad-blue); }
 
+/* 메인 대시보드: 기간 탭 · 핵심 숫자 · 그래프 (2026-12-21) */
+.dash-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
+.seg { display: inline-flex; background: #e9ecf1; border-radius: 9px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: transparent; padding: 7px 16px; border-radius: 7px; font-size: 0.86rem; color: #4b5260; cursor: pointer; }
+.seg button.on { background: #fff; color: var(--ad-ink); font-weight: 700; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.12); }
+.dash-live { display: inline-flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--ad-sub); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #16a34a; box-shadow: 0 0 0 3px #dcfce7; }
+.dash-reload { border: 1px solid var(--ad-line); background: #fff; border-radius: 6px; width: 28px; height: 28px; cursor: pointer; color: #4b5260; }
+.kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0 0 16px; }
+.kpi { background: #fff; border: 1px solid var(--ad-line); border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.kpi-label { font-size: 0.84rem; color: #4b5260; font-weight: 600; }
+.kpi-label small { font-weight: 400; color: var(--ad-sub); }
+.kpi-value { font-size: 1.6rem; font-weight: 800; color: var(--ad-ink); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.kpi-value small { font-size: 0.85rem; font-weight: 600; margin-left: 2px; color: #4b5260; }
+.kpi-delta { font-size: 0.82rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kpi-delta small { font-weight: 400; }
+.kpi-delta.good { color: #15803d; }
+.kpi-delta.bad { color: #c81e3a; }
+.kpi-delta.flat { color: var(--ad-sub); font-weight: 400; }
+.kpi-since { font-size: 0.74rem; color: var(--ad-sub); }
+.todo-card h2 .lg { display: inline-flex; align-items: center; gap: 5px; margin-left: 12px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.sw.line { height: 2px; border-radius: 1px; background: #8b929e; }
+.sw.dash { height: 0; border-top: 2px dashed #6b7280; border-radius: 0; }
+.viz-wrap { position: relative; width: 100%; }
+.viz-wrap svg { display: block; overflow: visible; }
+.viz-grid { stroke: #eef0f3; stroke-width: 1; }
+.viz-axis { font-size: 11px; fill: #6b7280; font-variant-numeric: tabular-nums; }
+.viz-bar { transition: opacity 0.12s; }
+.viz-wrap:hover .viz-bar { opacity: 0.55; }
+.viz-wrap:hover .viz-bar.on { opacity: 1; }
+.viz-prev { fill: none; stroke: #8b929e; stroke-width: 2; stroke-linejoin: round; }
+.viz-avg { stroke: #6b7280; stroke-width: 1; stroke-dasharray: 4 4; }
+.viz-note { margin: 6px 0 0; font-size: 0.76rem; }
+.viz-tip { position: absolute; transform: translate(-50%, -100%); pointer-events: none; background: #1f2430; color: #fff; border-radius: 8px; padding: 8px 11px;
+  font-size: 0.78rem; display: flex; flex-direction: column; gap: 3px; white-space: nowrap; box-shadow: 0 6px 18px rgba(16, 24, 40, 0.18); z-index: 5; }
+.viz-tip span { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.viz-tip .sw.line { background: #c3c8d0; }
+.donut { display: flex; align-items: center; gap: 20px; }
+.donut-svg { width: 160px; flex: none; }
+.donut-seg { stroke: #fff; stroke-width: 2; transition: opacity 0.12s; }
+.donut:hover .donut-seg { opacity: 0.55; }
+.donut:hover .donut-seg.on { opacity: 1; }
+.donut-total { font-size: 17px; font-weight: 800; fill: var(--ad-ink); }
+.donut-legend { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; font-size: 0.84rem; }
+.donut-legend li { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--ad-line2); border-radius: 4px; }
+.donut-legend li:last-child { border-bottom: 0; }
+.donut-legend li.on { background: #f6f7f9; }
+.donut-legend .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.donut-legend .pct { font-weight: 700; width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+.donut-legend .amt { color: var(--ad-sub); width: 110px; text-align: right; font-variant-numeric: tabular-nums; }
+.top-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+.top-table th { text-align: left; font-weight: 600; color: var(--ad-sub); font-size: 0.78rem; padding: 6px 8px; border-bottom: 1px solid var(--ad-line); }
+.top-table td { padding: 10px 8px; border-bottom: 1px solid var(--ad-line2); }
+.top-table tr:last-child td { border-bottom: 0; }
+.top-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.top-table .rk { width: 36px; color: var(--ad-blue); font-weight: 700; }
+.top-table .nm small { color: var(--ad-sub); margin-left: 6px; }
+.top-table .bar-cell { width: 38%; }
+.top-table .cell-bar { display: inline-block; vertical-align: middle; width: calc(100% - 110px); height: 8px; background: #eef0f3; border-radius: 4px; overflow: hidden; }
+.top-table .cell-bar i { display: block; height: 100%; background: #257de0; border-radius: 4px; }
+.top-table .amt { display: inline-block; width: 104px; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 1100px) { .kpi-row { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 640px) {
+  .kpi-row { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kpi { padding: 12px; }
+  .kpi-value { font-size: 1.25rem; }
+  .donut { flex-direction: column; align-items: stretch; }
+  .donut-svg { margin: 0 auto; }
+  .top-table .bar-cell { width: auto; }
+  .top-table .cell-bar { display: none; }
+  .todo-card h2 .lg { margin-left: 8px; }
+}
+
 /* 로그인·첫 설정 상자 */
 .admin:not(.with-side) .admin-main { padding-top: 60px; }
 .admin .auth-box { background: #fff; border: 1px solid var(--ad-line); border-radius: 14px; box-shadow: 0 8px 30px rgba(16, 24, 40, 0.06); padding: 32px 30px; }

@@ -24,6 +24,15 @@ const qs = (o: Record<string, string | number | undefined>) => {
   for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== '') p.set(k, String(v))
   return p.toString()
 }
+// 메인 대시보드 (period: DAY 오늘 / MONTH 이번 달 / YEAR 올해 누적)
+export type Kpi = { paid: number; orders: number; refunded: number; net: number; avgOrder: number }
+export type OverviewPoint = { label: number; cur: number | null; prev: number | null }
+export type Share = { name: string; amount: number }
+export type Overview = {
+  period: 'DAY' | 'MONTH' | 'YEAR'; now: string; from: string; prevFrom: string; prevTo: string; cur: Kpi; prev: Kpi
+  series: OverviewPoint[]; categories: Share[]; methods: Share[]; top: RankRow[]
+}
+export const fetchOverview = (period: string) => getJson<Overview>(`/api/admin/stats/overview?${qs({ period })}`)
 export const fetchToday = () => getJson<Today>('/api/admin/stats/today')
 export const fetchSales = (unit: string, from: string, to: string) => getJson<SalesRow[]>(`/api/admin/stats/sales?${qs({ unit, from, to })}`)
 export const fetchProductRank = (from: string, to: string, keyword: string) => getJson<RankRow[]>(`/api/admin/stats/products?${qs({ from, to, keyword })}`)

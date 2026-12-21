@@ -41,7 +41,7 @@ export default function AdminLoginPage() {
   const login = async (o: string) => {
     const r = await adminLogin(email.trim(), password, o)
     await reload()
-    navigate(r.stage === 'SETUP' ? '/admin/setup' : '/admin/customers', { replace: true })
+    navigate(r.stage === 'SETUP' ? '/admin/setup' : '/admin', { replace: true })
   }
 
   const submit = async (e: FormEvent) => {

@@ -47,6 +47,12 @@ public class AdminStatsController {
         return stats.today(a);
     }
 
+    /** 메인 대시보드: period = DAY(오늘) / MONTH(이번 달) / YEAR(올해 누적) */
+    @GetMapping("/api/admin/stats/overview")
+    public AdminStatsService.Overview overview(@AuthenticationPrincipal ActiveAdmin a, @RequestParam(defaultValue = "DAY") String period) {
+        return stats.overview(a, period);
+    }
+
     @GetMapping("/api/admin/stats/sales")
     public List<SalesRow> sales(@AuthenticationPrincipal ActiveAdmin a, @RequestParam(defaultValue = "DAY") String unit,
                                 @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,

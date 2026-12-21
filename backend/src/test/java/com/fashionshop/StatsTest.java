@@ -46,6 +46,38 @@ class StatsTest extends AdminOrderTestBase {
         assertThatThrownBy(() -> stats.withdrawals(wh, "ALL", "", null, null)).hasMessageContaining("탈퇴 회원은");
     }
 
+    /** 메인 대시보드: 오늘 결제가 오늘 KPI·이 시간 칸·결제 수단·분류에 잡히고, 세 기간 모두 칸 수가 맞아요 */
+    @Test
+    void 메인_대시보드가_기간별로_맞게_나와요() throws Exception {
+        var before = stats.overview(superA, "DAY");
+        String no = order(2, true);
+        long paid = jdbc.queryForObject("SELECT final_payment_amount FROM orders WHERE order_no = ?", Long.class, no);
+        int hour = jdbc.queryForObject("SELECT HOUR(paid_at) FROM orders WHERE order_no = ?", Integer.class, no);
+
+        var after = stats.overview(superA, "DAY");
+        assertThat(after.cur().paid() - before.cur().paid()).isEqualTo(paid);
+        assertThat(after.cur().orders() - before.cur().orders()).isEqualTo(1);
+        assertThat(after.cur().net()).isEqualTo(after.cur().paid() - after.cur().refunded());
+        assertThat(after.series()).hasSize(24);
+        assertThat(after.series().get(hour).cur() - before.series().get(hour).cur()).isEqualTo(paid);
+        assertThat(after.series().stream().filter(x -> x.cur() != null).count()).isEqualTo(after.now().getHour() + 1);
+        assertThat(after.series().stream().mapToLong(x -> x.cur() == null ? 0 : x.cur()).sum()).isEqualTo(after.cur().paid());
+        assertThat(after.methods().stream().mapToLong(AdminStatsService.Share::amount).sum()).isGreaterThanOrEqualTo(paid);
+        assertThat(after.categories()).isNotEmpty();
+        assertThat(after.prevTo()).isEqualTo(after.now().minusDays(1));
+
+        var month = stats.overview(superA, "MONTH");
+        assertThat(month.series()).hasSizeBetween(28, 31);
+        int prevDays = month.prevFrom().toLocalDate().lengthOfMonth();
+        assertThat(month.series().stream().filter(x -> x.prev() != null).count()).isEqualTo(prevDays);   // 지난달에 없는 날은 비워요
+        var year = stats.overview(superA, "YEAR");
+        assertThat(year.series()).hasSize(12);
+        assertThat(year.cur().paid()).isGreaterThanOrEqualTo(after.cur().paid());
+
+        assertThatThrownBy(() -> stats.overview(superA, "WEEK")).hasMessageContaining("기간은");
+        assertThatThrownBy(() -> stats.overview(wh, "DAY")).hasMessageContaining("통계는");
+    }
+
     /** 카페24 참고 화면: 분류별 순위 · 취소/반품 순위 · 고객 현황 · 주문 회원 · 접속 기록 · 적립금 검색 · 회원 조회 필터 */
     @Test
     void 고객_적립금_상품분석_화면이_실제_주문을_보여줘요() throws Exception {

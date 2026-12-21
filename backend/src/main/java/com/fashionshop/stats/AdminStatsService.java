@@ -58,6 +58,118 @@ public class AdminStatsService {
                 productRank(admin, d, d, null, null, 10), cartRank(admin, 10));
     }
 
+    // ================================================================ 메인 대시보드 (기간 탭: 오늘 / 이번 달 / 올해)
+
+    /** paid = 실결제, orders = 결제 주문 수, refunded = 환불, net = 순매출, avgOrder = 객단가(실결제 ÷ 주문 수) */
+    public record Kpi(long paid, long orders, long refunded, long net, long avgOrder) {
+    }
+
+    /** label = 시(0~23) · 일(1~31) · 월(1~12), cur·prev = 그 칸의 실결제. cur가 null이면 아직 오지 않은 칸, prev가 null이면 지난 기간에 없는 날(11월 31일 같은) */
+    public record Point(int label, Long cur, Long prev) {
+    }
+
+    public record Share(String name, long amount) {
+    }
+
+    /**
+     * cur = 이번 기간 처음부터 지금까지, prev = 지난 기간 처음부터 "같은 시점"까지 (어제 이 시각 · 지난달 같은 날 이 시각 · 작년 같은 날 이 시각).
+     * 그래프의 prev 선은 지난 기간 전체예요.
+     */
+    public record Overview(String period, LocalDateTime now, LocalDateTime from, LocalDateTime prevFrom, LocalDateTime prevTo, Kpi cur, Kpi prev,
+                           List<Point> series, List<Share> categories, List<Share> methods, List<RankRow> top) {
+    }
+
+    @Transactional(readOnly = true)
+    public Overview overview(ActiveAdmin admin, String period) {
+        require(admin);
+        LocalDateTime now = jdbc.sql("SELECT NOW()").query(LocalDateTime.class).single();
+        LocalDate d = now.toLocalDate();
+        String p = period == null ? "DAY" : period;
+        LocalDateTime from, prevFrom, prevTo, prevEnd;
+        String bucket;
+        int slots, curSlots, prevSlots;
+        switch (p) {
+            case "MONTH" -> {
+                from = d.withDayOfMonth(1).atStartOfDay();
+                prevFrom = from.minusMonths(1);
+                prevTo = now.minusMonths(1);
+                prevEnd = from;
+                bucket = "DAY(%s)";
+                prevSlots = prevFrom.toLocalDate().lengthOfMonth();
+                slots = Math.max(d.lengthOfMonth(), prevSlots);
+                curSlots = d.getDayOfMonth();
+            }
+            case "YEAR" -> {
+                from = d.withDayOfYear(1).atStartOfDay();
+                prevFrom = from.minusYears(1);
+                prevTo = now.minusYears(1);
+                prevEnd = from;
+                bucket = "MONTH(%s)";
+                slots = 12;
+                prevSlots = 12;
+                curSlots = d.getMonthValue();
+            }
+            case "DAY" -> {
+                from = d.atStartOfDay();
+                prevFrom = from.minusDays(1);
+                prevTo = now.minusDays(1);
+                prevEnd = from;
+                bucket = "HOUR(%s)";
+                slots = 24;
+                prevSlots = 24;
+                curSlots = now.getHour() + 1;
+            }
+            default -> throw new BusinessRuleException("기간은 DAY·MONTH·YEAR 중 하나예요");
+        }
+        boolean hour = "DAY".equals(p);
+        long[] cur = buckets(bucket, from, now, slots, hour);
+        long[] prev = buckets(bucket, prevFrom, prevEnd, slots, hour);
+        List<Point> series = new ArrayList<>();
+        for (int i = 0; i < slots; i++) {
+            int label = hour ? i : i + 1;
+            series.add(new Point(label, i < curSlots ? cur[i] : null, i < prevSlots ? prev[i] : null));
+        }
+        // 분류는 맨 위 분류(아우터·상의…)로 묶어요. 취소·반품된 물건은 빼요
+        List<Share> categories = jdbc.sql("""
+                SELECT COALESCE(g.category_name, pc.category_name, c.category_name) AS name, SUM(oi.payment_amount) AS amount
+                  FROM order_item oi JOIN orders o ON o.order_id = oi.order_id JOIN product pr ON pr.product_id = oi.product_id
+                  JOIN category c ON c.category_id = pr.category_id LEFT JOIN category pc ON pc.category_id = c.parent_category_id
+                  LEFT JOIN category g ON g.category_id = pc.parent_category_id
+                 WHERE o.paid_at >= ? AND o.paid_at < ?
+                   AND oi.status NOT IN ('ORDER_ITEM_STATUS.AWAITING_PAYMENT', 'ORDER_ITEM_STATUS.CANCELED', 'ORDER_ITEM_STATUS.RETURNED')
+                 GROUP BY name ORDER BY amount DESC""").params(from, now).query((rs, i) -> new Share(rs.getString(1), rs.getLong(2))).list();
+        List<Share> methods = jdbc.sql("""
+                SELECT cc.admin_code_name AS name, SUM(o.final_payment_amount) AS amount
+                  FROM orders o JOIN payment pm ON pm.order_id = o.order_id
+                   AND pm.status IN ('PAYMENT_STATUS.DONE','PAYMENT_STATUS.PARTIAL_CANCELED','PAYMENT_STATUS.CANCELED')
+                  JOIN common_code cc ON cc.code_id = pm.method_type
+                 WHERE o.paid_at >= ? AND o.paid_at < ?
+                 GROUP BY name ORDER BY amount DESC""").params(from, now).query((rs, i) -> new Share(rs.getString(1), rs.getLong(2))).list();
+        return new Overview(p, now, from, prevFrom, prevTo, kpi(from, now), kpi(prevFrom, prevTo), series, categories, methods,
+                productRank(admin, from.toLocalDate(), d, null, null, 5));
+    }
+
+    private Kpi kpi(LocalDateTime from, LocalDateTime to) {
+        var r = jdbc.sql("SELECT COUNT(*), IFNULL(SUM(final_payment_amount), 0) FROM orders WHERE paid_at >= ? AND paid_at < ?")
+                .params(from, to).query((rs, i) -> new long[] { rs.getLong(1), rs.getLong(2) }).single();
+        long refunded = jdbc.sql("SELECT IFNULL(SUM(cancel_amount), 0) FROM payment_cancel WHERE status = 'CANCEL_STATUS.DONE' AND canceled_at >= ? AND canceled_at < ?")
+                .params(from, to).query(Long.class).single();
+        return new Kpi(r[1], r[0], refunded, r[1] - refunded, r[0] == 0 ? 0 : Math.round((double) r[1] / r[0]));
+    }
+
+    /** 칸별 실결제 합계. 시(0~23)는 그대로, 일·월(1부터)은 한 칸 당겨 배열에 넣어요 */
+    private long[] buckets(String bucket, LocalDateTime from, LocalDateTime to, int slots, boolean zeroBased) {
+        long[] out = new long[slots];
+        String k = bucket.formatted("paid_at");
+        jdbc.sql("SELECT " + k + " AS k, SUM(final_payment_amount) FROM orders WHERE paid_at >= ? AND paid_at < ? GROUP BY k")
+                .params(from, to).query((rs, i) -> new long[] { rs.getLong(1), rs.getLong(2) }).list()
+                .forEach(a -> {
+                    int idx = (int) a[0] - (zeroBased ? 0 : 1);
+                    if (idx >= 0 && idx < slots) out[idx] += a[1];
+                });
+        return out;
+    }
+
     // ================================================================ 매출 분석
 
     public record SalesRow(String period, long orders, long items, long itemsTotal, long coupon, long point, long shipping, long paid, long refunded,

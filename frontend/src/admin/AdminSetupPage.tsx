@@ -47,7 +47,7 @@ export default function AdminSetupPage() {
     try {
       await completeSetup(pw, otp, agree)
       await reload()
-      navigate('/admin/customers', { replace: true })
+      navigate('/admin', { replace: true })
     } catch (err) {
       setProblems(err instanceof ApiError ? err.problems : ['저장하지 못했어요. 잠시 뒤에 다시 해 주세요'])
       setOtp('')
