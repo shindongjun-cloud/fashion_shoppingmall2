@@ -52,12 +52,18 @@ public class DemoDataRunner implements ApplicationRunner {
     // 1년 운영 기록 (setter 주입: 테스트가 만드는 DemoDataRunner는 null이라 넣지 않아요)
     private DemoHistorySeeder historySeeder;
     private boolean demoHistory;
+    /** 빈 날 채우기 (기록 뒤로 날짜가 지났을 때). 끄려면 shop.demo.history-catch-up=false */
+    private boolean catchUp;
+    private long catchUpMinutes;
     private com.fashionshop.common.db.DbClock clock;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void history(DemoHistorySeeder historySeeder, @Value("${shop.demo.history:false}") boolean enabled, com.fashionshop.common.db.DbClock clock) {
+    void history(DemoHistorySeeder historySeeder, @Value("${shop.demo.history:false}") boolean enabled, com.fashionshop.common.db.DbClock clock,
+                 @Value("${shop.demo.history-catch-up:true}") boolean catchUp, @Value("${shop.demo.history-catch-up-minutes:180}") long catchUpMinutes) {
         this.historySeeder = historySeeder;
         this.demoHistory = enabled;
+        this.catchUp = catchUp;
+        this.catchUpMinutes = catchUpMinutes;
         this.clock = clock;
     }
 
@@ -236,6 +242,10 @@ public class DemoDataRunner implements ApplicationRunner {
         if (staff.isEmpty()) return;
         int n = historySeeder.seed(staff.get(0));
         if (n > 0) log.info("[데모] 1년 운영 기록: 주문 {}건을 만들었어요", n);
+        else if (n == 0 && catchUp) {   // 이미 기록이 있으면: 마지막 주문 뒤로 비어 있는 날만 이어서 채워요
+            int g = historySeeder.catchUp(staff.get(0), catchUpMinutes);
+            if (g > 0) log.info("[데모] 빈 날 채우기: 주문 {}건을 더 만들었어요", g);
+        }
     }
 
     /** 데모 리뷰 (리뷰가 하나도 없을 때만): 상품마다 2~7개. 진짜 주문·배송·구매 확정을 거쳐요 ({@link DemoReviewSeeder}) */

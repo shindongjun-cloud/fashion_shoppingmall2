@@ -1,0 +1,38 @@
+// AI 에이전트 체험 자동 재생 점검: 마이 페이지 입구 → 체험 → [▶ 처음부터 자동으로] → 끝 문구 → 장바구니에 바로 보이는지.
+// 주의: 데모 고객 장바구니에 상품 2개가 남아요. 사용: node agent-auto.mjs <출력폴더> <포트> [폭(기본 1280)]
+import { base, customerLogin, launch } from './lib.mjs';
+import fs from 'node:fs';
+const [out, port, width] = [process.argv[2], process.argv[3] ?? '5173', Number(process.argv[4] ?? 1280)];
+const BASE = base(port);
+fs.mkdirSync(out, { recursive: true });
+const b = await launch();
+const p = await (await b.newContext({ viewport: { width, height: 900 } })).newPage();
+const errs = [];
+p.on('response', (r) => { if (r.status() >= 400 && r.url().includes('/api/')) errs.push(`${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`); });
+p.on('pageerror', (e) => errs.push('pageerror ' + e.message));
+await customerLogin(p, port);
+await p.goto(BASE + '/my/agents'); await p.waitForTimeout(1200);
+const entry = p.locator('.agent-demo-entry a');
+console.log('마이 페이지 입구 버튼 보임:', await entry.isVisible());
+await p.screenshot({ path: `${out}/1-entry.png`, fullPage: true });
+await entry.click(); await p.waitForURL(/\/agent\/demo/); await p.waitForTimeout(800);
+const t0 = Date.now();
+await p.click('text=▶ 처음부터 자동으로');
+await p.waitForTimeout(3000); await p.screenshot({ path: `${out}/2-running.png` });
+const done = p.locator('.agent-demo-auto-now').filter({ hasText: /끝났어요|멈췄|실패|못/ });
+await done.first().waitFor({ timeout: 90000 });
+const msg = await done.first().innerText();
+console.log(`끝 문구(${Math.round((Date.now() - t0) / 1000)}초):`, msg.replace(/".*?"/, '"(상품)"'));
+console.log('QTY_LIMIT 거절 보임:', await p.locator('text=QTY_LIMIT').count() > 0);
+await p.screenshot({ path: `${out}/3-done.png`, fullPage: true });
+const header = async () => (await p.locator('a.sa-cart').getAttribute('aria-label'))?.match(/(\d+)/)?.[1];
+const before = await header();
+await p.click('text=내 장바구니 보기'); await p.waitForURL(/\/cart/); await p.waitForTimeout(1500);
+const name = msg.match(/"(.*?)"/)?.[1] ?? '';
+console.log('장바구니에 방금 상품 보임(새로 고침 없이):', name ? await p.locator(`text=${name}`).count() > 0 : 'n/a');
+const rows = await p.locator('.cart-line, table.cart tbody tr, [data-cart-line]').count();
+console.log('머리글 숫자(체험 화면 → 장바구니):', before, '→', await header(), '| 장바구니 줄 수:', rows);
+await p.screenshot({ path: `${out}/4-cart.png`, fullPage: true });
+const sw = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+console.log('가로 넘침:', sw, '| 로그인 뒤 API 오류·화면 오류:', errs.filter((e) => e !== '401 GET /api/me').join(', ') || '없음');
+await b.close();

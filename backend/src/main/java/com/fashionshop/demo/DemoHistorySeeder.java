@@ -70,6 +70,9 @@ import com.fashionshop.review.ReviewService.ReviewForm;
  * 운영 일도 같이 만들어요: 할인 행사(계절별 8개), 쿠폰(매달 회원 쿠폰·불량 보상), 담아 두기만 한 장바구니, 평일 관리자 접속,
  * 고객 상담 메모·개인정보 열람 기록, 사진 리뷰, 월말 재고 실사·불량 조정(다른 관리자 승인). AI 에이전트는 이용 약관이 오늘 시작이라 오늘 출시로 만들어요.
  * 한계: 지금 탈퇴·정지 상태인 회원은 주문하지 않아요(고객 기록을 먼저 다 만든 뒤에 주문을 만들어서). 주소는 지금 있는 배송지를 써요.
+ * <p>
+ * 빈 날 채우기({@link #catchUp}): 기록을 만든 뒤 날짜가 지나면 마지막 주문 뒤부터 지금까지만 같은 규칙으로 이어서 만들어요(지우지 않음).
+ * 서버를 켤 때 마지막 활동(주문·로그인)이 정한 시간(기본 3시간, shop.demo.history-catch-up-minutes) 넘게 지났으면 돌아요. 행사·쿠폰 정책·거래처는 이미 있는 것을 쓰고, 새 가입 회원은 만들지 않아요.
  */
 @Component
 @Profile("demo")
@@ -156,10 +159,12 @@ public class DemoHistorySeeder {
 
     private final PriorityQueue<Ev> queue = new PriorityQueue<>(Comparator.comparing(Ev::at).thenComparingLong(Ev::seq));
     private long seq;
+    private LocalDateTime begin;
     private LocalDateTime end;
 
     private void at(LocalDateTime when, String kind, Runnable action) {
         if (when.isAfter(end)) return;   // 오늘 이후의 일은 만들지 않아요
+        if (when.isBefore(begin)) return;   // 빈 날 채우기: 이미 기록이 있는 시각은 건너뛰어요
         queue.add(new Ev(when, seq++, kind, action));
     }
 
@@ -208,8 +213,30 @@ public class DemoHistorySeeder {
     /** 돌려준 값 = 만든 주문 수 (주문이 이미 있으면 0) */
     public int seed(long adminId) {
         if (jdbc.sql("SELECT COUNT(*) FROM orders").query(Long.class).single() > 0) return 0;
+        return run(adminId, null);
+    }
+
+    /**
+     * 빈 날 채우기: 주문이 있고 마지막 활동(주문·로그인)이 minGapMinutes분 넘게 지났으면, 그 뒤부터 지금까지만 만들어요
+     * (서버를 자주 껐다 켜도 매번 돌지 않게). 돌려준 값 = 만든 주문 수 (채울 게 없으면 0)
+     */
+    public int catchUp(long adminId, long minGapMinutes) {
+        if (jdbc.sql("SELECT COUNT(*) FROM orders").query(Long.class).single() == 0) return 0;
+        // 마지막 활동 = 주문·로그인 중 가장 늦은 것 (주문이 없던 밤 시간을 다음번에 또 채우지 않게. 진짜 로그인도 활동으로 쳐요)
+        LocalDateTime last = jdbc.sql("SELECT CAST(GREATEST(COALESCE((SELECT MAX(created_at) FROM orders), '2000-01-01'), COALESCE((SELECT MAX(created_at) FROM session), '2000-01-01')) AS DATETIME(3))")
+                .query(LocalDateTime.class).single();
+        LocalDateTime marked = readMark();   // 지난번 채우기가 끝난 시각 (주문·로그인이 없던 구간을 또 채우지 않게)
+        if (marked != null && marked.isAfter(last)) last = marked;
+        if (last.plusMinutes(minGapMinutes).isAfter(LocalDateTime.now())) return 0;
+        return run(adminId, last.plusMinutes(1));
+    }
+
+    /** from = null이면 1월 1일부터(새 DB), 아니면 그 시각부터 지금까지(빈 날 채우기) */
+    private int run(long adminId, LocalDateTime from) {
+        boolean gap = from != null;
         long started = System.currentTimeMillis();
-        r = new Random(20260101L);
+        begin = gap ? from : START.atStartOfDay();
+        r = new Random(gap ? from.toString().hashCode() : 20260101L);   // 같은 날 여러 번 채워도 다른 순서가 나오게
         admin = new ActiveAdmin(adminId, 0, "SUPER", true, false, true, true);
         end = LocalDateTime.now().minusMinutes(10);
         load();
@@ -217,7 +244,10 @@ public class DemoHistorySeeder {
                 .param(adminId).query(Long.class).optional().orElse(adminId);
         admin2 = new ActiveAdmin(a2, 0, "SUPER", true, false, true, true);
         planDays();
-        planOperations();
+        if (gap) {
+            loadExisting();   // 행사·쿠폰 정책·거래처는 이미 있어요
+            resumeOpenOrders();   // 지난번 기록 끝에 결제·출고 지시·포장에서 멈춘 주문을 이어서
+        } else planOperations();
 
         SeedGate.set(true);
         DemoTossGateway.seeding.set(true);
@@ -240,6 +270,12 @@ public class DemoHistorySeeder {
         } finally {
             DemoTossGateway.seeding.remove();
             SeedGate.set(false);
+        }
+        writeMark(end);
+        if (gap) {
+            log.info("[데모 운영 기록] 빈 날 채우기 끝 ({} ~ {}, {}초). 성공 {}", begin, end, (System.currentTimeMillis() - started) / 1000, counts);
+            if (!failures.isEmpty()) log.warn("[데모 운영 기록] 실패 {} (재고 부족·조건 안 맞음은 그 일만 건너뛰어요)", failures);
+            return counts.getOrDefault("주문", 0) + counts.getOrDefault("첫 구매", 0) + counts.getOrDefault("비회원 주문", 0);
         }
         try {
             draftToday();
@@ -280,12 +316,57 @@ public class DemoHistorySeeder {
         // 상품 인기도: 잘 팔리는 상품과 덜 팔리는 상품
         productWeight = new HashMap<>();
         for (Sku k : skus) productWeight.computeIfAbsent(k.productId(), id -> Math.exp(r.nextGaussian() * 0.7));
-        log.info("[데모 운영 기록] 회원 {}명, 판매 SKU {}개로 {} ~ {} 기록을 만들어요 (몇 분 걸려요)", members.size(), skus.size(), START, end.toLocalDate());
+        log.info("[데모 운영 기록] 회원 {}명, 판매 SKU {}개로 {} ~ {} 기록을 만들어요 (몇 분 걸려요)", members.size(), skus.size(), begin, end);
+    }
+
+    /**
+     * 어디까지 채웠는지 표시: 파일(Git 제외, 빌드 폴더)에 "끝난 시각 + 그때 마지막 주문번호"를 적어요.
+     * DB를 새로 만들거나 백업으로 되돌려서 그 주문번호가 없거나 마지막 주문이 아니게 되면 무시해요(그때는 마지막 주문·로그인 기준).
+     */
+    private static final Path MARK = Path.of("build", "demo-history-mark.txt");
+
+    private LocalDateTime readMark() {
+        try {
+            if (!Files.exists(MARK)) return null;
+            String[] parts = Files.readString(MARK).trim().split("\\|");
+            if (parts.length != 2) return null;
+            String lastNo = jdbc.sql("SELECT order_no FROM orders ORDER BY order_id DESC LIMIT 1").query(String.class).optional().orElse("");
+            return lastNo.equals(parts[1]) ? LocalDateTime.parse(parts[0]) : null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private void writeMark(LocalDateTime at) {
+        try {
+            String lastNo = jdbc.sql("SELECT order_no FROM orders ORDER BY order_id DESC LIMIT 1").query(String.class).optional().orElse("");
+            Files.createDirectories(MARK.getParent());
+            Files.writeString(MARK, at + "|" + lastNo);
+        } catch (IOException | RuntimeException e) {
+            log.warn("[데모 운영 기록] 채운 시각을 적지 못했어요 (다음에 조금 겹쳐 채울 수 있어요): {}", e.getMessage());
+        }
+    }
+
+    /** 빈 날 채우기: 이미 만든 거래처·쿠폰 정책을 이어서 쓰고, 송장번호는 지금 있는 것 다음부터 */
+    private void loadExisting() {
+        for (DemoPartners.Partner p : DemoPartners.ALL) {
+            jdbc.sql("SELECT partner_id FROM partner WHERE business_no = ?").param(p.businessNo()).query(Long.class).optional()
+                    .ifPresent(id -> partnerIds.put(p.name(), id));
+        }
+        String policy = """
+                SELECT coupon_policy_code FROM coupon_policy WHERE coupon_purpose_type = ? AND status = 'COUPON_POLICY_STATUS.ISSUING'
+                 ORDER BY coupon_policy_id LIMIT 1""";
+        compensationCoupon = jdbc.sql(policy).param("COUPON_PURPOSE_TYPE.COMPENSATION").query(String.class).optional().orElse(null);
+        regularCoupon = jdbc.sql(policy).param("COUPON_PURPOSE_TYPE.REGULAR").query(String.class).optional().orElse(null);
+        long maxTracking = jdbc.sql("""
+                SELECT COALESCE(MAX(CAST(t.tracking_no AS UNSIGNED)), 0) FROM (SELECT tracking_no FROM delivery UNION ALL SELECT tracking_no FROM return_shipment) t
+                 WHERE t.tracking_no REGEXP '^[0-9]+$'""").query(Long.class).single();
+        tracking = Math.max(tracking, maxTracking + 1);
     }
 
     /** 날마다: 주문 수(가입 회원 수 × 확률 × 계절·요일), 로그인, 새벽 정기 작업, 월요일 입고 */
     private void planDays() {
-        for (LocalDate d = START; !d.isAfter(end.toLocalDate()); d = d.plusDays(1)) {
+        for (LocalDate d = begin.toLocalDate(); !d.isAfter(end.toLocalDate()); d = d.plusDays(1)) {
             LocalDate day = d;
             LocalDateTime dayEnd = day.atTime(23, 59);
             long joined = members.stream().filter(m -> m.joinedAt().isBefore(dayEnd)).count();
@@ -442,20 +523,75 @@ public class DemoHistorySeeder {
         }
         f.shipmentNo = jdbc.sql("SELECT s.shipment_no FROM shipment s JOIN orders o USING (order_id) WHERE o.order_no = ? ORDER BY s.shipment_id LIMIT 1")
                 .param(f.orderNo).query(String.class).single();
-        LocalDateTime packed = t.plusMinutes(30 + r.nextInt(90));
+        schedulePack(f, t.plusMinutes(30 + r.nextInt(90)));
+    }
+
+    /** 포장(상품 확인·사진·송장) → 그날 17:30 집하 → 배송 완료 → 받은 뒤 일 */
+    private void schedulePack(Flow f, LocalDateTime packed) {
         at(packed, "포장", () -> {
             for (String code : shipmentSkuCodes(f.shipmentNo)) shipping.scan(admin, f.shipmentNo, code);
             shipping.pack(admin, f.shipmentNo, "S", JPEG);
             shipping.registerTracking(admin, f.shipmentNo, String.valueOf(tracking++));
-            LocalDateTime pick = packed.toLocalDate().atTime(17, 30);
-            at(pick, "집하", () -> {
-                pickUp(f.shipmentNo);
-                at(deliveryTime(pick), "배송 완료", () -> {
-                    deliver(f.shipmentNo);
-                    afterDelivered(f);
-                });
+            schedulePickUp(f, packed.toLocalDate().atTime(17, 30));
+        });
+    }
+
+    private void schedulePickUp(Flow f, LocalDateTime pick) {
+        at(pick, "집하", () -> {
+            pickUp(f.shipmentNo);
+            at(deliveryTime(pick), "배송 완료", () -> {
+                deliver(f.shipmentNo);
+                afterDelivered(f);
             });
         });
+    }
+
+    /**
+     * 빈 날 채우기: 지난번 기록이 끝난 시각에 진행 중이던 일반 주문을 이어서 처리해요.
+     * 결제만 됨 → 출고 지시 시각에 출고 지시, 출고 지시만 됨 → 포장, 포장·송장까지 됨 → 집하.
+     * 집하 뒤(배송 중)는 가짜 택배사(CarrierSync)가 실제 시간에 진행하고, 구매 확정은 새벽 정기 작업이 해요.
+     */
+    private void resumeOpenOrders() {
+        int resumed = 0;
+        for (var o : jdbc.sql("""
+                SELECT o.order_no, o.customer_id, o.orderer_type, o.paid_at FROM orders o
+                 WHERE o.paid_at IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM order_item oi WHERE oi.order_id = o.order_id AND oi.status = 'ORDER_ITEM_STATUS.PAID')
+                   AND NOT EXISTS (SELECT 1 FROM shipment s WHERE s.order_id = o.order_id AND s.status <> 'SHIPMENT_STATUS.CANCELED')
+                 ORDER BY o.paid_at""").query().listOfRows()) {
+            Flow f = flowOf(o);
+            LocalDateTime when = later(instructTime((LocalDateTime) o.get("paid_at")));
+            at(when, "출고 지시", () -> instruct(f, when));
+            resumed++;
+        }
+        for (var o : jdbc.sql("""
+                SELECT o.order_no, o.customer_id, o.orderer_type, s.shipment_no, s.status, s.packed_at, s.created_at FROM shipment s JOIN orders o ON o.order_id = s.order_id
+                 WHERE s.shipment_type = 'DELIVERY_TYPE.NORMAL' AND s.status IN ('SHIPMENT_STATUS.INSTRUCTED', 'SHIPMENT_STATUS.PACKED', 'SHIPMENT_STATUS.REGISTERED')
+                 ORDER BY s.shipment_id""").query().listOfRows()) {
+            Flow f = flowOf(o);
+            f.shipmentNo = (String) o.get("shipment_no");
+            if ("SHIPMENT_STATUS.INSTRUCTED".equals(o.get("status"))) {
+                schedulePack(f, later(((LocalDateTime) o.get("created_at")).plusMinutes(30 + r.nextInt(90))));
+            } else {
+                LocalDateTime packed = (LocalDateTime) (o.get("packed_at") != null ? o.get("packed_at") : o.get("created_at"));
+                LocalDateTime pick = packed.toLocalDate().atTime(17, 30);
+                schedulePickUp(f, pick.isBefore(begin) ? begin.toLocalDate().plusDays(begin.toLocalTime().isBefore(LocalTime.of(17, 30)) ? 0 : 1).atTime(17, 30) : pick);
+            }
+            resumed++;
+        }
+        if (resumed > 0) log.info("[데모 운영 기록] 진행 중이던 주문 {}건을 이어서 처리해요", resumed);
+    }
+
+    private Flow flowOf(Map<String, Object> o) {
+        boolean guest = "CUSTOMER_TYPE.GUEST".equals(o.get("orderer_type"));
+        Flow f = new Flow(((Number) o.get("customer_id")).longValue(), guest, guest ? Math.max(0.2, r.nextDouble()) : Math.max(0.03, r.nextDouble()));
+        f.orderNo = (String) o.get("order_no");
+        return f;
+    }
+
+    /** 빈 날 채우기: 이미 지난 시각이면 채우기 시작 직후로 */
+    private LocalDateTime later(LocalDateTime t) {
+        return t.isBefore(begin) ? begin.plusMinutes(1 + r.nextInt(20)) : t;
     }
 
     private void pickUp(String shipmentNo) {

@@ -22,6 +22,7 @@ npm install
 | `sheet2.mjs` | 캡처를 6장씩 모아 `sheet00.png …` (Claude가 한 번에 보기 좋게) | `node sheet2.mjs out` |
 | `session-expired.mjs` | 로그인이 사라진 뒤 장바구니 담기·구매하기 확인 | `node session-expired.mjs 5173` |
 | `po-flow.mjs` | 발주 → 확정 → 부분 입고(불량) → 마감 클릭 점검. **DB에 테스트 발주가 남아요 → 테스트 DB에서만** | `node po-flow.mjs po-out 5174` |
+| `agent-auto.mjs` | 마이 페이지 입구 → AI 에이전트 체험 [▶ 처음부터 자동으로] → 장바구니에 바로 보이는지. 폭 390이면 휴대폰. **데모 고객 장바구니에 상품이 남아요** | `node agent-auto.mjs agent-out 5173 1280` |
 | `unsel.mjs` | 점검 뒤 데모 고객 장바구니 선택 해제 | `node unsel.mjs 5173` |
 
 정상 결과: `full-check`에서 오류 화면은 로그인 전 `/api/me` 401(고객 첫 화면 6개)뿐이에요.
