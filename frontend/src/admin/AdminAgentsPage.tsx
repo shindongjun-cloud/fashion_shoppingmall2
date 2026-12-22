@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { ApiError, postJson } from '../api/auth'
 import { getJson } from '../api/admin'
 import { AGENT_LEVEL_LABEL } from '../api/account'
+import { useSearchParams } from 'react-router'
+import AdminAgentCartStats from './AdminAgentCartStats'
+import AdminAgentActivity from './AdminAgentActivity'
 
 type ClientRow = {
   clientCode: string; serviceName: string; operatorName: string; operatorEmail: string; redirectUri: string; tier: string; allowedLevel: string
@@ -13,7 +16,10 @@ const STATUS: Record<string, string> = { APPLIED: '신청', APPROVED: '승인', 
 const errText = (e: unknown) => (e instanceof ApiError ? e.problems.join(' / ') : '처리하지 못했어요')
 
 // AI 에이전트 관리 (최고 관리자): 등록 → 승인(이용 약관) → API 키 발급·교체 → 허용 단계 · 정지 · 재개 · 해지
+// 탭: 관리 / 장바구니 통계(?tab=stats) / 요청 기록(?tab=log)
 export default function AdminAgentsPage() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'stats' ? 'stats' : params.get('tab') === 'log' ? 'log' : 'manage'
   const [rows, setRows] = useState<ClientRow[] | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [key, setKey] = useState<(IssuedKey & { code: string }) | null>(null)
@@ -30,6 +36,12 @@ export default function AdminAgentsPage() {
   return (
     <section>
       <h1 className="admin-title">AI 에이전트</h1>
+      <div className="seg agent-tabs" role="tablist" aria-label="AI 에이전트 화면">
+        <button type="button" role="tab" aria-selected={tab === 'manage'} className={tab === 'manage' ? 'on' : ''} onClick={() => setParams({})}>에이전트 관리</button>
+        <button type="button" role="tab" aria-selected={tab === 'stats'} className={tab === 'stats' ? 'on' : ''} onClick={() => setParams({ tab: 'stats' })}>장바구니 통계</button>
+        <button type="button" role="tab" aria-selected={tab === 'log'} className={tab === 'log' ? 'on' : ''} onClick={() => setParams({ tab: 'log' })}>요청 기록</button>
+      </div>
+      {tab === 'stats' ? <AdminAgentCartStats /> : tab === 'log' ? <AdminAgentActivity /> : <>
       <p className="admin-muted">에이전트는 상품 조회 · 장바구니 보기 · 장바구니 담기·빼기만 할 수 있어요(주문·결제 불가). 회원이 연결 화면에서 동의해야 장바구니에 접근해요.</p>
       {msg && <p className={msg.ok ? 'welcome' : 'form-error'}>{msg.text}</p>}
       {key && (
@@ -114,7 +126,9 @@ export default function AdminAgentsPage() {
 토큰: POST /api/agent/token  (X-Agent-Key)  {"refreshToken":"rt_…"} → accessToken(1시간)
 상품: GET  /api/agent/products?q=&category=&page=   GET /api/agent/products/{코드}  (키 없으면 분당 30회)
 장바구니: GET /api/agent/cart · POST /api/agent/cart/items {"skuCode","quantity"≤5} · POST /api/agent/cart/remove {"skuCode"}
-        (X-Agent-Key + Authorization: Bearer <accessToken>)`}</pre>
+        (X-Agent-Key + Authorization: Bearer <accessToken>)
+기록: 모든 요청은 요청 기록(30일 보관)에 남아요. 상품 조회에도 Authorization을 같이 보내면 회원별 방문으로 묶여요(조회에는 필수 아님)`}</pre>
+      </>}
     </section>
   )
 }

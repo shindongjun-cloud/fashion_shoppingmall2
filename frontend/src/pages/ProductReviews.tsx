@@ -4,7 +4,8 @@ import { SIZE_FEEL, fetchProductReviews, type ProductReviews as Data } from '../
 const stars = (n: number) => '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n)
 
 // 상품 상세의 리뷰: 평균 별점·사이즈 체감 분포·별점 분포 + 목록(사진만, 정렬, 페이지). 산 사람만 써요(구매 인증)
-export default function ProductReviews({ productCode }: { productCode: string }) {
+// onSummary: 리뷰 수·평균 별점을 상품 구조화 데이터(ProductJsonLd)에 넘겨요
+export default function ProductReviews({ productCode, onSummary }: { productCode: string; onSummary?: (s: { count: number; average: number }) => void }) {
   const [sort, setSort] = useState('')
   const [photo, setPhoto] = useState(false)
   const [page, setPage] = useState(1)
@@ -13,9 +14,13 @@ export default function ProductReviews({ productCode }: { productCode: string })
 
   useEffect(() => {
     let alive = true
-    fetchProductReviews(productCode, { sort, photo, page }).then((d) => { if (alive) setData(d) }, () => {})
+    fetchProductReviews(productCode, { sort, photo, page }).then((d) => {
+      if (!alive) return
+      setData(d)
+      if (!photo) onSummary?.({ count: d.count, average: d.average })   // 사진 리뷰만 보기는 수가 달라서 빼요
+    }, () => {})
     return () => { alive = false }
-  }, [productCode, sort, photo, page])
+  }, [productCode, sort, photo, page, onSummary])
 
   if (!data) return null
   const feelTotal = Object.values(data.sizeFeel).reduce((a, b) => a + b, 0)

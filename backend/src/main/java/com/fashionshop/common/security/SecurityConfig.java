@@ -150,7 +150,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/agent-connect/*").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.GET, "/api/me/agents").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/me/agents/*/revoke").hasRole("CUSTOMER")
-                .requestMatchers(HttpMethod.GET, "/api/admin/agents").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/admin/agents", "/api/admin/agents/cart-stats", "/api/admin/agents/activity").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/agents", "/api/admin/agents/*/approve", "/api/admin/agents/*/keys", "/api/admin/agents/*/keys/revoke",
                         "/api/admin/agents/*/level", "/api/admin/agents/*/status").hasRole("ADMIN")
                 // AI 에이전트 체험 (데모 전용, 꺼져 있으면 DemoAgentPlayground가 404)
@@ -158,6 +158,8 @@ public class SecurityConfig {
                         "/api/demo/agent/cart").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/demo/agent/receive", "/api/demo/agent/token", "/api/demo/agent/cart/add",
                         "/api/demo/agent/cart/remove", "/api/demo/agent/reset").hasRole("CUSTOMER")
+                // 검색엔진·AI 수집기 안내 (SeoController)
+                .requestMatchers(HttpMethod.GET, "/robots.txt", "/sitemap.xml").permitAll()
                 .requestMatchers("/error").permitAll()   // 404 같은 오류 응답이 403으로 바뀌지 않게
                 .anyRequest().denyAll())
             .csrf(c -> c.spa().ignoringRequestMatchers("/api/agent/**"))   // 에이전트 API는 브라우저가 아니라 서버가 키로 불러요

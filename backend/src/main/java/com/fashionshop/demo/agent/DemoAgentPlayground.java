@@ -87,14 +87,20 @@ public class DemoAgentPlayground {
         return maskAccess(ex);
     }
 
-    public Exchange searchProducts(String query) {
+    /** 조회는 토큰이 없어도 돼요. 토큰을 받아 두었으면 같이 보내서, 관리자 요청 기록에서 이 회원의 방문으로 묶여요 */
+    public Exchange searchProducts(long memberId, String query) {
         ready();
-        return tools.searchProducts(apiKey, query);
+        return tools.searchProducts(apiKey, accessOrNull(memberId), query);
     }
 
-    public Exchange productDetail(String productCode) {
+    public Exchange productDetail(long memberId, String productCode) {
         ready();
-        return tools.productDetail(apiKey, productCode);
+        return tools.productDetail(apiKey, accessOrNull(memberId), productCode);
+    }
+
+    private String accessOrNull(long memberId) {
+        Session s = sessions.get(memberId);
+        return s == null ? null : s.accessToken();
     }
 
     public Exchange viewCart(long memberId) {

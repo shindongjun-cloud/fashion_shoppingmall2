@@ -16,7 +16,7 @@ Claude Code가 이 저장소에서 일할 때 세션마다 자동으로 읽는 �
 | 항목 | 값 |
 | --- | --- |
 | 원격 | `origin2` = github.com/shindongjun-cloud/fashion_shoppingmall2, 브랜치 `main` (`origin`은 옛 저장소, 쓰지 않음) |
-| 백엔드 | `backend/` Spring Boot 4.2, JdbcClient, Flyway(V1~V38), MySQL 8.4 |
+| 백엔드 | `backend/` Spring Boot 4.2, JdbcClient, Flyway(V1~V39), MySQL 8.4 |
 | 프론트 | `frontend/` React + Vite (5173) |
 | 옛 파일 | 맨 위의 `package.json`·`prisma/`·`src/`(Next.js)는 옛 버전이라 쓰지 않아요 |
 | 사진 | `scripts/photo-import.cjs`, `scripts/photo-colors.cjs`·`photo-colors.json` (사진별 컬러) |
@@ -36,21 +36,21 @@ cd frontend && npm run dev  # http://localhost:5173
 
 | 대상 | 명령 |
 | --- | --- |
-| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-18 기준 133개 통과) |
+| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-22 기준 135개 통과) |
 | 프론트 | `npx tsc -b`, `npm run lint`, `npm run build` |
 
 ## 데모 데이터와 DB
 
 - 상품 104개·고객 500명은 **DB가 비었을 때만** 들어가요. 상품·사진을 바꾸면 DB를 새로 만들어야 해요(`docker compose down -v`).
 - 주문이 0건이면 **2026-01-01부터 지금까지 운영한 기록**(주문·배송·반품·리뷰·행사·쿠폰·장바구니·상담 메모·재고 조정 등, 주문 약 2,500건)도 만들어요(`DemoHistorySeeder`, 약 17분, `shop.demo.history`). 실제 서비스 코드를 DB 시계를 옮겨 가며 불러요. 미래 날짜 기록은 만들지 않아요. 이미 기록이 있으면 켤 때 마지막 활동 뒤로 빈 날만 이어서 채워요(3시간 넘게 지났을 때, worklog 31절). 일부러 비운 표 5개는 worklog 26·28절.
-- 화면 전수 점검: 데이터·화면을 바꾸면 관리자·고객 화면 전부(약 62개, 통계 탭·상세·발주 포함)를 Playwright(`scripts/qa/full-check.mjs`, 사용법 `scripts/qa/README.md`)로 돌며 API 4xx/5xx·브라우저 오류를 모으고 캡처를 직접 봐요. "끝"이라고 하기 전에 전부 (2026-12-18 사용자 요청).
+- 화면 전수 점검: 데이터·화면을 바꾸면 관리자·고객 화면 전부(약 64개, 통계 탭·상세·발주 포함)를 Playwright(`scripts/qa/full-check.mjs`, 사용법 `scripts/qa/README.md`)로 돌며 API 4xx/5xx·브라우저 오류를 모으고 캡처를 직접 봐요. "끝"이라고 하기 전에 전부 (2026-12-18 사용자 요청).
 - `down -v`는 DB를 지워요 → **먼저 사용자에게 묻고, 백업**(`projects/db-backups/`) 뒤에 해요.
 - 새 마이그레이션은 서버를 켤 때 Flyway가 자동 적용해요. 이미 적용된 마이그레이션 파일은 고치지 않아요.
 - 관리자 로그인(demo): admin1@example.com + `DEMO_ADMIN_PASSWORD` + 화면에 보이는 인증번호. OTP 앱 없음(2026-12-17 사용자 결정). 실제 운영 기본값은 OTP(`shop.admin.login-mode`).
 
 ## .env
 
-Git에 없어요(USB로 옮김). 값은 절대 출력하지 않고 이름만 확인해요. 백엔드가 쓰는 키: `MYSQL_ROOT_PASSWORD`, `SHOP_DB_OWNER_PASSWORD`, `SHOP_DB_APP_PASSWORD`, `SHOP_ENC_KEY`, `SHOP_HASH_KEY`, `DEMO_ADMIN_PASSWORD`, `DEMO_CUSTOMER_PASSWORD`, `TOSS_SECRET_KEY`·`NEXT_PUBLIC_TOSS_CLIENT_KEY`(토스 **테스트** 키만). 선택: `SHOP_TRUSTED_PROXIES`.
+Git에 없어요(USB로 옮김). 값은 절대 출력하지 않고 이름만 확인해요. 백엔드가 쓰는 키: `MYSQL_ROOT_PASSWORD`, `SHOP_DB_OWNER_PASSWORD`, `SHOP_DB_APP_PASSWORD`, `SHOP_ENC_KEY`, `SHOP_HASH_KEY`, `DEMO_ADMIN_PASSWORD`, `DEMO_CUSTOMER_PASSWORD`, `TOSS_SECRET_KEY`·`NEXT_PUBLIC_TOSS_CLIENT_KEY`(토스 **테스트** 키만). 선택: `SHOP_TRUSTED_PROXIES`, `SHOP_PUBLIC_BASE_URL`(배포 주소, sitemap 링크용).
 
 ## 작업 규칙 (사용자가 정한 것, 항상 지킴)
 

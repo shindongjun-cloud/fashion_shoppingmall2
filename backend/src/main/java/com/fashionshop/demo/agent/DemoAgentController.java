@@ -43,13 +43,13 @@ public class DemoAgentController {
     }
 
     @GetMapping("/api/demo/agent/products")
-    public Exchange products(@RequestParam(required = false) String q) {
-        return playground.searchProducts(q);
+    public Exchange products(@AuthenticationPrincipal CustomerPrincipal me, @RequestParam(required = false) String q) {
+        return playground.searchProducts(me.memberId(), q);
     }
 
     @GetMapping("/api/demo/agent/products/{code}")
-    public Exchange product(@PathVariable String code) {
-        return playground.productDetail(code);
+    public Exchange product(@AuthenticationPrincipal CustomerPrincipal me, @PathVariable String code) {
+        return playground.productDetail(me.memberId(), code);
     }
 
     @GetMapping("/api/demo/agent/cart")

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import ProductReviews from './ProductReviews'
+import ProductJsonLd from './ProductJsonLd'
 import { ApiError } from '../api/auth'
 import { useCart } from '../cart/CartContext'
 import { fetchProduct, formatPrice, NotFoundError, type ProductDetail } from '../api/product'
@@ -22,6 +23,8 @@ export default function ProductDetailPage() {
   const [colorCode, setColorCode] = useState<string | null>(null)
   const [sizeCode, setSizeCode] = useState<string | null>(null)
   const [imageIndex, setImageIndex] = useState(0)
+  const [rating, setRating] = useState<{ code: string; count: number; average: number } | null>(null)
+  const onSummary = useCallback((r: { count: number; average: number }) => setRating({ code, ...r }), [code])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -68,6 +71,7 @@ export default function ProductDetailPage() {
 
   return (
     <article className="pd">
+      <ProductJsonLd product={product} rating={rating?.code === code ? rating : null} />
       <nav className="pd-crumb">
         <Link to="/">HOME</Link>
         {product.parentCategoryCode && <><span>›</span><Link to={`/category/${product.parentCategoryCode}`}>{product.parentCategoryName}</Link></>}
@@ -219,7 +223,7 @@ export default function ProductDetailPage() {
       )}
 
       <section id="pd-review" className="pd-section">
-        <ProductReviews productCode={product.productCode} />
+        <ProductReviews productCode={product.productCode} onSummary={onSummary} />
       </section>
     </article>
   )

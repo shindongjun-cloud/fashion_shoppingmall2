@@ -12,6 +12,10 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': `http://localhost:${backendPort}`,
+      // 검색엔진·AI 수집기 안내도 백엔드가 DB로 만들어요(SeoController). 배포할 때도 이 두 주소는 백엔드로 넘겨야 해요
+      // changeOrigin: false → 백엔드가 원래 주소(localhost:5173)를 받아서 sitemap 링크를 사이트 주소로 써요
+      '/robots.txt': { target: `http://localhost:${backendPort}`, changeOrigin: false },
+      '/sitemap.xml': { target: `http://localhost:${backendPort}`, changeOrigin: false },
     },
   },
 })

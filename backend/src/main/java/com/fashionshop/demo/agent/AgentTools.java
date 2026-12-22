@@ -40,13 +40,14 @@ public class AgentTools {
         return call("POST", "/api/agent/token", apiKey, null, "{\"refreshToken\":" + json(refreshToken) + "}");
     }
 
-    public Exchange searchProducts(String apiKey, String query) {
+    /** accessToken은 없어도 돼요(null). 있으면 같이 보내서 요청 기록이 회원 방문으로 묶여요 */
+    public Exchange searchProducts(String apiKey, String accessToken, String query) {
         String q = query == null || query.isBlank() ? "" : "?q=" + URLEncoder.encode(query.strip(), StandardCharsets.UTF_8);
-        return call("GET", "/api/agent/products" + q, apiKey, null, null);
+        return call("GET", "/api/agent/products" + q, apiKey, accessToken, null);
     }
 
-    public Exchange productDetail(String apiKey, String productCode) {
-        return call("GET", "/api/agent/products/" + URLEncoder.encode(productCode, StandardCharsets.UTF_8), apiKey, null, null);
+    public Exchange productDetail(String apiKey, String accessToken, String productCode) {
+        return call("GET", "/api/agent/products/" + URLEncoder.encode(productCode, StandardCharsets.UTF_8), apiKey, accessToken, null);
     }
 
     public Exchange viewCart(String apiKey, String accessToken) {

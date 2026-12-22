@@ -101,6 +101,16 @@ Claude는 `CLAUDE.md`(자동으로 읽힘) → 이 파일 순서로 읽어요.
 
 - **DB·메일함 포트는 내 PC 안에서만(2026-12-21)**: `docker-compose.yml`이 `127.0.0.1:3308`, `127.0.0.1:1025`, `127.0.0.1:8025`로 열어요(전에는 모든 네트워크). 다른 PC에서 `git pull` 뒤 `docker compose up -d` 한 번이면 적용돼요(볼륨 유지, 데이터 그대로). Mailpit은 다시 만들면 받은 메일이 비어요.
 - **메인 대시보드 개편(2026-12-21)**: 관리자 로그인 뒤 역할별 첫 화면(`/admin`)으로 가요(최고 관리자·고객센터·물류는 주문 대시보드). 대시보드에 기간 탭(오늘·이번 달·올해 누적), 핵심 숫자 4개(실결제·결제 주문·객단가·환불, 지난 기간 같은 시점 대비 ▲▼), 시간대·일·월별 막대+지난 기간 선, 분류·결제 수단 도넛, 많이 팔린 상품 5개, 1분마다 새로고침. API `GET /api/admin/stats/overview?period=DAY|MONTH|YEAR`(통계 역할만). 차트는 라이브러리 없이 SVG(`frontend/src/admin/dashCharts.tsx`). 목표선은 목표 데이터가 없어서 빼고 평균선으로 대신했어요. 점검: `node scripts/qa/dash-check.mjs <출력폴더> 5173`.
+- **AI 에이전트 장바구니 통계(2026-12-22)**: 관리자 > AI 에이전트 > "장바구니 통계" 탭(`/admin/agents?tab=stats`, 최고 관리자). 에이전트가 담은 횟수, 담은 뒤 14일 안 결제(구매로 이어짐), 고객이 뺀 비율, 거절 사유, 에이전트별·상품 옵션별 표. 기존 `agent_cart_change_log`만 읽어요(새 표 없음). API `GET /api/admin/agents/cart-stats?from&to`. 고객 체류 시간은 필수 쿠키만 쓰기로 한 결정과 부딪혀서 하지 않아요.
+- **AI 에이전트 요청 기록(2026-12-22, V39 `agent_request_log`)**: 관리자 > AI 에이전트 > "요청 기록" 탭(`/admin/agents?tab=log`, 최고 관리자, API `GET /api/admin/agents/activity?days=1|7|30&client=`).
+  - `/api/agent/**` 요청마다 1행(`AgentRequestLogFilter`): 종류(검색·상품 보기·토큰·장바구니 보기·담기·빼기), 상품·SKU·검색어, 상태 코드, 담기 거절, 처리 ms. 회원은 위임 번호만, IP·쿠키 없음. **30일 지나면 매일 04:10 자동 삭제**(`AgentRequestLogJobs`)
+  - 화면: 방문(같은 에이전트·같은 회원 연결, 10분 넘게 쉬면 새 방문), 머문 시간 = 다음 요청까지 걸린 시간, 많이 본 상품(평균 머문 시간, "본 뒤 담김" = 본 뒤 30분 안에 같은 에이전트가 담음), 요청 종류, 검색어, 최근 방문 30번 타임라인
+  - 상품 조회에 토큰을 같이 보내면 회원 방문으로 묶여요(필수 아님). `/agent/demo` 체험도 토큰을 받은 뒤에는 같이 보내요
+  - 데모 DB: 표가 비어 있으면 켤 때 `DemoAgentRequestSeeder`가 장바구니 기록에 맞춰 만들어요(`created_by = 'demo-seed'`, 화면에 "데모" 표시). 실제 요청은 `agent-api`
+- **GEO 작은 부분(2026-12-22)**: 검색엔진·AI 수집기가 상품을 읽기 쉽게.
+  - `/robots.txt`·`/sitemap.xml`(백엔드 `SeoController`, DB에서 바로 만들어요. 판매 중 상품·활성 분류만). AI 수집기 이름(GPTBot·ClaudeBot·PerplexityBot 등)을 적어 허용, 관리자·마이·장바구니·주문·API는 제외. 수집기 이름은 바뀔 수 있어서 검증 필요
+  - 개발 서버는 `vite.config.ts`가 두 주소를 백엔드로 넘겨요. **배포 때도 이 두 주소는 백엔드로** 보내고, 주소 앞부분은 `SHOP_PUBLIC_BASE_URL`(`shop.seo.public-base-url`)로 고정하는 게 좋아요(없으면 요청 주소)
+  - 상품 상세에 schema.org Product JSON-LD(`ProductJsonLd.tsx`: 이름·가격·옵션별 재고·사진·별점). ⚠️ 화면이 브라우저에서 그려져서 JS를 실행하는 수집기만 읽어요. **서버에서 미리 그린 화면(프리렌더)은 12-28 뒤로**(범위가 커서, 내 우선순위 판단)
 
 - **다른 PC에서 `git pull` 뒤**: 1년 기록에 발주가 들어가려면 데모 DB를 새로 만들어야 해요(백업 → `docker compose down -v` → `up -d` → 백엔드 demo 실행, 처음 켤 때 약 17분). 새로 안 만들면 켤 때 거래처 3곳만 들어가고 지난 발주 기록은 비어 있어요.
 
@@ -128,7 +138,7 @@ Claude는 `CLAUDE.md`(자동으로 읽힘) → 이 파일 순서로 읽어요.
    **정리하면**
    - 배포가 꼭 필요한 건 결제사 알림 기록 1개뿐이야.
    - 나머지 6개는 설계 단계에서 만들어 두고, 구현할 때 미루거나 더 단순한 방식으로 처리해서 비어 있는 거야.
-   - **(2026-12-20 바로잡음)** pg_webhook_event는 이 테이블에 쓰는 코드가 아직 없어. 배포만으로는 안 채워지고 **웹훅 받는 API를 먼저 구현**해야 해. 축소 설계 94개 중 실제로 안 쓰는 건 3개(admin_permission · admin_role_permission · pg_webhook_event)이고, DB 95개 = 94 + phone_verification(V35, 설계 밖 추가).
+   - **(2026-12-20 바로잡음)** pg_webhook_event는 이 테이블에 쓰는 코드가 아직 없어. 배포만으로는 안 채워지고 **웹훅 받는 API를 먼저 구현**해야 해. 축소 설계 94개 중 실제로 안 쓰는 건 3개(admin_permission · admin_role_permission · pg_webhook_event)이고, DB 95개 = 94 + phone_verification(V35, 설계 밖 추가). (2026-12-22) V39 agent_request_log 추가로 지금은 96개.
    - 면접에서 "빈 테이블이 왜 있냐"고 물으면 설명하기 애매한 부분이라, 정리하는 게 좋다는 데 동의해.
 
    **내 추천 (사용자 결정 전)**
@@ -167,7 +177,7 @@ BACKEND_PORT=8081 npm run dev              # http://localhost:5173
 ```
 
 - 학원 PC는 8080을 오라클 컨테이너가 써서 백엔드를 **8081**로 켜요. 8080이 비어 있으면 그냥 `./gradlew bootRun --args='--spring.profiles.active=demo'` + `npm run dev`도 돼요.
-- 처음 켜면 Flyway가 V1~V38을 적용하고(이미 있는 개발 DB는 다음 시작 때 새 번호만 더해요), demo 프로필이 데모 상품·회원 500명을 넣어요(이미 있으면 건너뜀).
+- 처음 켜면 Flyway가 V1~V39를 적용하고(이미 있는 개발 DB는 다음 시작 때 새 번호만 더해요), demo 프로필이 데모 상품·회원 500명을 넣어요(이미 있으면 건너뜀).
 - 서버를 끌 때: PowerShell `Get-NetTCPConnection -LocalPort 8081 | Stop-Process`
 - **AI 에이전트 체험**(데모 전용, 2026-12-16): 회원으로 로그인 → `http://localhost:5173/agent/demo` (마이 페이지 > AI 에이전트 `/my/agents`의 [AI 에이전트 체험하기], 데모일 때만 보임). 버튼으로 연결 → 토큰 → 검색 → 담기 → 철회까지, 오간 요청·응답이 보여요. worklog 17절
 

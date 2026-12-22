@@ -20,6 +20,8 @@ import com.fashionshop.agent.AgentService;
 class AgentFlowTest extends AdminOrderTestBase {
 
     @Autowired AgentService agents;
+    @Autowired com.fashionshop.agent.AgentCartStatsService cartStats;
+    @Autowired com.fashionshop.agent.AgentActivityService activity;
 
     String register(String level) {
         String code = agents.register(superA, new AgentService.NewClient("쇼핑도우미", "도우미주식회사", "ops@helper.example.com",
@@ -78,6 +80,10 @@ class AgentFlowTest extends AdminOrderTestBase {
         assertThat(at).startsWith("at_");
         assertThat(call("GET", "/api/agent/cart", key.apiKey(), null, null).statusCode()).isEqualTo(401);   // 토큰 없이 장바구니 불가
 
+        // 담기 전에 토큰과 함께 상품을 봐요 (요청 기록에서 "본 뒤 담김"으로 이어져요)
+        String viewed = jdbc.queryForObject("SELECT p.product_code FROM sku k JOIN product p ON p.product_id = k.product_id WHERE k.sku_code = ?", String.class, sku);
+        assertThat(call("GET", "/api/agent/products/" + viewed, key.apiKey(), at, null).statusCode()).isEqualTo(200);
+
         // 담기: 6개는 거절(1회 5개), 2개는 OK → 고객 장바구니에 "쇼핑도우미" 표시
         assertThat(call("POST", "/api/agent/cart/items", key.apiKey(), at, "{\"skuCode\":\"" + sku + "\",\"quantity\":6}").body())
                 .contains("\"ok\":false").contains("QTY_LIMIT");
@@ -99,6 +105,61 @@ class AgentFlowTest extends AdminOrderTestBase {
         assertThat(call("POST", "/api/agent/cart/items", key.apiKey(), at, "{\"skuCode\":\"" + sku + "\",\"quantity\":1}").body()).contains("CUSTOMER_MANAGED");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_cart_change_log WHERE member_id = ? AND change_action_type = 'AGENT_CART_ACTION_TYPE.ADD_REJECTED'",
                 Long.class, m.id())).isEqualTo(3);
+
+        // 장바구니 통계: 이 에이전트는 담기 2번(2개 + 1개), 거절 3번(수량 상한·다시 담기 금지·고객 관리), 사유별로 나와요
+        var st = cartStats.stats(superA, null, null);
+        var row = st.agents().stream().filter(x -> x.clientCode().equals(code)).findFirst().orElseThrow();
+        assertThat(row.adds()).isEqualTo(2);
+        assertThat(row.addedQty()).isEqualTo(3);
+        assertThat(row.rejected()).isEqualTo(3);
+        assertThat(row.members()).isEqualTo(1);
+        assertThat(row.bought()).isZero();
+        String pcode = jdbc.queryForObject("SELECT p.product_code FROM sku k JOIN product p ON p.product_id = k.product_id WHERE k.sku_code = ?", String.class, sku);
+        assertThat(st.products()).anyMatch(p -> p.productCode().equals(pcode) && p.adds() >= 2);
+        assertThat(st.reasons()).hasSizeGreaterThanOrEqualTo(3);
+        assertThat(st.summary().adds()).isGreaterThanOrEqualTo(2);
+        assertThatThrownBy(() -> cartStats.stats(cs, null, null)).hasMessageContaining("최고 관리자");
+        assertThat(loggedInAdmin("SUPER").get("/api/admin/agents/cart-stats").statusCode()).isEqualTo(200);
+
+        // 요청 기록(V39): 위 요청이 한 줄씩 남아요. 담기 5번 중 거절 3번, 토큰·토큰 함께 본 상품은 회원 연결(위임)로 묶여요
+        assertThat(call("GET", "/api/agent/products/" + pcode, key.apiKey(), at, null).statusCode()).isEqualTo(200);
+        assertThat(call("GET", "/api/agent/products/NO-SUCH-CODE", key.apiKey(), null, null).statusCode()).isEqualTo(404);
+        long clientId = jdbc.queryForObject("SELECT agent_client_id FROM agent_client WHERE client_code = ?", Long.class, code);
+        long grant = jdbc.queryForObject("SELECT agent_grant_id FROM member_agent_grant WHERE member_id = ?", Long.class, m.id());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'CART_ADD' AND sku_code = ? AND agent_grant_id = ?",
+                Long.class, clientId, sku, grant)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ? AND is_rejected", Long.class, clientId)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'CART_REMOVE'", Long.class, clientId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT agent_grant_id FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'TOKEN'", Long.class, clientId)).isEqualTo(grant);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'PRODUCT' AND product_code = ? AND agent_grant_id = ?",
+                Long.class, clientId, pcode, grant)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT status_code FROM agent_request_log WHERE agent_client_id = ? AND product_code = 'NO-SUCH-CODE'", Integer.class, clientId)).isEqualTo(404);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'CART_VIEW' AND status_code = 401 AND agent_grant_id IS NULL",
+                Long.class, clientId)).isEqualTo(1);   // 토큰 없이 장바구니 → 401도 남아요
+        assertThat(jdbc.queryForObject("SELECT search_query FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'SEARCH'", String.class, clientId)).isEqualTo("시험");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id IS NULL AND status_code = 401", Long.class)).isPositive();   // 틀린 키
+
+        // 요청 기록 화면 데이터: 이 에이전트만 골라서
+        var act = activity.activity(superA, 1, code);
+        long rows = jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ?", Long.class, clientId);
+        assertThat(act.summary().requests()).isEqualTo(rows);
+        assertThat(act.summary().rejected()).isEqualTo(3);
+        assertThat(act.summary().failures()).isEqualTo(2);   // 장바구니 401, 없는 상품 404
+        assertThat(act.summary().addVisits()).isPositive();
+        // 2번 봤고, 담기 전에 본 1번만 "본 뒤 담김" (담은 뒤에 본 건 안 세요)
+        assertThat(act.products()).anyMatch(p -> p.productCode().equals(pcode) && p.views() == 2 && p.addedAfter() == 1);
+        assertThat(act.visits()).anyMatch(v -> v.grantId() != null && v.grantId() == grant && v.added()
+                && v.steps().stream().anyMatch(s -> "TOKEN".equals(s.action())) && v.steps().stream().filter(s -> s.staySec() == null).count() == 1);
+        assertThat(act.demoRows()).isZero();
+        assertThatThrownBy(() -> activity.activity(cs, 1, null)).hasMessageContaining("최고 관리자");
+        assertThatThrownBy(() -> activity.activity(superA, 90, null)).hasMessageContaining("1일·7일·30일");
+        assertThat(loggedInAdmin("SUPER").get("/api/admin/agents/activity?days=7").statusCode()).isEqualTo(200);
+
+        // 30일 지난 기록은 정리돼요 (최근 기록은 그대로)
+        jdbc.update("INSERT INTO agent_request_log (agent_client_id, action_type, status_code, duration_ms, requested_at, created_by) VALUES (?, 'SEARCH', 200, 5, NOW(3) - INTERVAL 31 DAY, 'test')", clientId);
+        assertThat(activity.purge(30)).isGreaterThanOrEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE created_by = 'test'", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ?", Long.class, clientId)).isEqualTo(rows);
 
         // 회원이 철회하면 이미 받은 접근 토큰도 바로 거부
         long grantId = jdbc.queryForObject("SELECT agent_grant_id FROM member_agent_grant WHERE member_id = ?", Long.class, m.id());

@@ -1,8 +1,10 @@
 package com.fashionshop.agent;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -32,9 +34,13 @@ import jakarta.servlet.http.HttpServletRequest;
 public class AgentController {
 
     private final AgentService agents;
+    private final AgentCartStatsService cartStats;
+    private final AgentActivityService activity;
 
-    public AgentController(AgentService agents) {
+    public AgentController(AgentService agents, AgentCartStatsService cartStats, AgentActivityService activity) {
         this.agents = agents;
+        this.cartStats = cartStats;
+        this.activity = activity;
     }
 
     // ---------------------------------------------------------------- 관리자
@@ -42,6 +48,21 @@ public class AgentController {
     @GetMapping("/api/admin/agents")
     public List<AgentService.ClientRow> clients(@AuthenticationPrincipal ActiveAdmin admin) {
         return agents.clients(admin);
+    }
+
+    /** 에이전트 장바구니 통계 (기본: 최근 30일) */
+    @GetMapping("/api/admin/agents/cart-stats")
+    public AgentCartStatsService.CartStats cartStats(@AuthenticationPrincipal ActiveAdmin admin,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return cartStats.stats(admin, from, to);
+    }
+
+    /** 에이전트 요청 기록: 어디에 들렀고 다음 행동까지 얼마나 걸렸나 (기본 최근 7일, client = 에이전트 코드로 좁히기) */
+    @GetMapping("/api/admin/agents/activity")
+    public AgentActivityService.Activity activity(@AuthenticationPrincipal ActiveAdmin admin,
+            @RequestParam(defaultValue = "7") int days, @RequestParam(required = false) String client) {
+        return activity.activity(admin, days, client);
     }
 
     @PostMapping("/api/admin/agents")
@@ -106,17 +127,46 @@ public class AgentController {
     }
 
     // ---------------------------------------------------------------- 에이전트 API
+    // 요청마다 "누가(키·위임)·어떤 SKU"를 요청 속성에 넣어 두면 AgentRequestLogFilter가 끝날 때 기록해요
+
+    private AgentService.Caller who(String key, HttpServletRequest http) {
+        var c = agents.caller(key, http.getRemoteAddr());
+        if (c.clientId() != null) http.setAttribute(AgentRequestLogFilter.CLIENT, c.clientId());
+        return c;
+    }
+
+    private AgentService.Grant grantOf(AgentService.Caller c, String bearer, HttpServletRequest http) {
+        var g = agents.grant(c, bearer);
+        http.setAttribute(AgentRequestLogFilter.GRANT, g.grantId());
+        return g;
+    }
+
+    /** 상품 조회는 토큰이 없어도 돼요. 토큰을 같이 보내면 그 회원의 흐름으로 묶어서 기록해요(토큰이 틀려도 조회는 그대로) */
+    private void tagOptionalGrant(AgentService.Caller c, String bearer, HttpServletRequest http) {
+        if (bearer == null || bearer.isBlank() || c.clientId() == null) return;
+        try {
+            grantOf(c, bearer, http);
+        } catch (AgentDenied ignored) {
+            // 조회에는 토큰이 필요 없어서 무시해요
+        }
+    }
 
     @GetMapping("/api/agent/products")
-    public Object products(@RequestHeader(name = "X-Agent-Key", required = false) String key, HttpServletRequest http,
+    public Object products(@RequestHeader(name = "X-Agent-Key", required = false) String key,
+                           @RequestHeader(name = "Authorization", required = false) String bearer, HttpServletRequest http,
                            @RequestParam(required = false) String q, @RequestParam(required = false) String category,
                            @RequestParam(defaultValue = "1") int page) {
-        return agents.products(agents.caller(key, http.getRemoteAddr()), q, category, page);
+        var c = who(key, http);
+        tagOptionalGrant(c, bearer, http);
+        return agents.products(c, q, category, page);
     }
 
     @GetMapping("/api/agent/products/{code}")
-    public Object product(@RequestHeader(name = "X-Agent-Key", required = false) String key, HttpServletRequest http, @PathVariable String code) {
-        return agents.product(agents.caller(key, http.getRemoteAddr()), code)
+    public Object product(@RequestHeader(name = "X-Agent-Key", required = false) String key,
+                          @RequestHeader(name = "Authorization", required = false) String bearer, HttpServletRequest http, @PathVariable String code) {
+        var c = who(key, http);
+        tagOptionalGrant(c, bearer, http);
+        return agents.product(c, code)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "상품을 찾을 수 없어요"));
     }
 
@@ -125,14 +175,23 @@ public class AgentController {
 
     @PostMapping("/api/agent/token")
     public Map<String, Object> token(@RequestHeader(name = "X-Agent-Key", required = false) String key, HttpServletRequest http, @RequestBody TokenForm f) {
-        return agents.token(agents.caller(key, http.getRemoteAddr()), f.refreshToken());
+        var res = agents.token(who(key, http), f.refreshToken());
+        // 기록용: 방금 만든 접근 토큰 안의 위임 번호 (토큰 = at_<base64(위임.발급.만료)>.<서명>)
+        String at = (String) res.get("accessToken");
+        try {
+            String payload = new String(java.util.Base64.getUrlDecoder().decode(at.substring(3, at.lastIndexOf('.'))), java.nio.charset.StandardCharsets.UTF_8);
+            http.setAttribute(AgentRequestLogFilter.GRANT, Long.parseLong(payload.substring(0, payload.indexOf('.'))));
+        } catch (RuntimeException ignored) {
+            // 기록만 못 묶을 뿐 응답은 그대로
+        }
+        return res;
     }
 
     @GetMapping("/api/agent/cart")
     public Map<String, Object> cart(@RequestHeader(name = "X-Agent-Key", required = false) String key,
                                     @RequestHeader(name = "Authorization", required = false) String bearer, HttpServletRequest http) {
-        var c = agents.caller(key, http.getRemoteAddr());
-        return agents.viewCart(c, agents.grant(c, bearer));
+        var c = who(key, http);
+        return agents.viewCart(c, grantOf(c, bearer, http));
     }
 
     public record CartForm(String skuCode, Integer quantity) {
@@ -142,16 +201,20 @@ public class AgentController {
     public AgentService.AgentCartResult add(@RequestHeader(name = "X-Agent-Key", required = false) String key,
                                             @RequestHeader(name = "Authorization", required = false) String bearer, HttpServletRequest http,
                                             @RequestBody CartForm f) {
-        var c = agents.caller(key, http.getRemoteAddr());
-        return agents.add(c, agents.grant(c, bearer), f.skuCode(), f.quantity() == null ? 1 : f.quantity());
+        http.setAttribute(AgentRequestLogFilter.SKU, f.skuCode());
+        var c = who(key, http);
+        var result = agents.add(c, grantOf(c, bearer, http), f.skuCode(), f.quantity() == null ? 1 : f.quantity());
+        if (!result.ok()) http.setAttribute(AgentRequestLogFilter.REJECTED, true);
+        return result;
     }
 
     @PostMapping("/api/agent/cart/remove")
     public AgentService.AgentCartResult remove(@RequestHeader(name = "X-Agent-Key", required = false) String key,
                                                @RequestHeader(name = "Authorization", required = false) String bearer, HttpServletRequest http,
                                                @RequestBody CartForm f) {
-        var c = agents.caller(key, http.getRemoteAddr());
-        return agents.remove(c, agents.grant(c, bearer), f.skuCode());
+        http.setAttribute(AgentRequestLogFilter.SKU, f.skuCode());
+        var c = who(key, http);
+        return agents.remove(c, grantOf(c, bearer, http), f.skuCode());
     }
 
     @ExceptionHandler(AgentDenied.class)

@@ -110,6 +110,7 @@ public class DemoDataRunner implements ApplicationRunner {
         touchUpDemoData();
         seedHistory();        // 1년 운영 기록 (리뷰 포함)
         seedReviews();        // 리뷰가 하나도 없을 때만
+        seedAgentRequests();  // AI 에이전트 요청 기록이 하나도 없을 때만 (장바구니 기록에 맞춰)
         prepareAdminFirstLogin();
     }
 
@@ -230,6 +231,23 @@ public class DemoDataRunner implements ApplicationRunner {
             return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         } catch (java.io.IOException e) {
             throw new IllegalStateException("데모 상품 파일을 못 읽었어요", e);
+        }
+    }
+
+    private DemoAgentRequestSeeder agentRequestSeeder;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void agentRequests(DemoAgentRequestSeeder agentRequestSeeder) {
+        this.agentRequestSeeder = agentRequestSeeder;
+    }
+
+    /** AI 에이전트 요청 기록 (V39, 하나도 없을 때만): {@link DemoAgentRequestSeeder} */
+    private void seedAgentRequests() {
+        if (agentRequestSeeder == null) return;
+        try {
+            agentRequestSeeder.seedIfEmpty();
+        } catch (RuntimeException e) {
+            log.warn("[데모] AI 에이전트 요청 기록 만들기 실패 (화면만 비어 보여요): {}", e.getMessage());
         }
     }
 

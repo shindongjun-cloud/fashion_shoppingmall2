@@ -40,6 +40,9 @@ shop:
   crypto:
     enc-key: ${SHOP_ENC_KEY}
     hash-key: ${SHOP_HASH_KEY}
+  # 검색엔진 안내(robots.txt·sitemap.xml)에 쓸 사이트 주소(예: https://shop.example.com). 비우면 요청 주소를 써요
+  seo:
+    public-base-url: ${SHOP_PUBLIC_BASE_URL:}
   demo:
     admin-password: ${DEMO_ADMIN_PASSWORD:}
     customer-password: ${DEMO_CUSTOMER_PASSWORD:}

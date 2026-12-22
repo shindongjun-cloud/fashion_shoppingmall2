@@ -28,7 +28,7 @@ await adminLogin(a, port);
 const adminPages = ['orders', 'orders/all', 'orders/prepare', 'orders/waiting', 'orders/shipping', 'orders/shipping?tab=DELIVERED', 'orders/shipping?tab=ISSUE',
   'orders/shipping?tab=ACCIDENT', 'payments', 'claims', 'exchanges', 'returns', 'refunds', 'products', 'categories', 'inventory', 'promotions', 'coupons',
   'points', 'reviews', 'customers', 'customers/overview', 'customers/logins', 'customers/order-members', 'withdrawals', 'stats', 'stats?tab=sales',
-  'stats?tab=products', 'stats?tab=carts', 'stats?tab=buyers', 'staff', 'agents', 'privacy-logs', 'purchase-orders', 'purchase-orders/new', 'partners', 'inventory?view=LOW'];
+  'stats?tab=products', 'stats?tab=carts', 'stats?tab=buyers', 'staff', 'agents', 'agents?tab=stats', 'agents?tab=log', 'privacy-logs', 'purchase-orders', 'purchase-orders/new', 'partners', 'inventory?view=LOW'];
 for (const pg of adminPages) await visit(a, 'admin-' + pg.replace(/[^a-zA-Z0-9]+/g, '_'), '/admin/' + pg);
 await visit(a, 'admin-order-detail', '/admin/orders/all', async (p) => { await p.locator('tbody tr').first().click(); });
 await visit(a, 'admin-product-detail', '/admin/products', async (p) => { await p.locator('tbody a').first().click(); });

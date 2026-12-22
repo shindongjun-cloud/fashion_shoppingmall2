@@ -82,7 +82,7 @@ public class AdminStatsService {
     @Transactional(readOnly = true)
     public Overview overview(ActiveAdmin admin, String period) {
         require(admin);
-        LocalDateTime now = jdbc.sql("SELECT NOW()").query(LocalDateTime.class).single();
+        LocalDateTime now = jdbc.sql("SELECT NOW(3)").query(LocalDateTime.class).single();   // 밀리초까지: 결제 일시가 DATETIME(3)이라 초로 자르면 방금 결제가 빠져요
         LocalDate d = now.toLocalDate();
         String p = period == null ? "DAY" : period;
         LocalDateTime from, prevFrom, prevTo, prevEnd;
