@@ -67,7 +67,7 @@ public class AgentCartStatsService {
 
     @Transactional(readOnly = true)
     public CartStats stats(ActiveAdmin admin, LocalDate from, LocalDate to) {
-        if (admin == null || !AgentService.ROLES.contains(admin.roleCode())) throw new BusinessRuleException("AI 에이전트 통계는 최고 관리자만 볼 수 있어요");
+        if (admin == null || !admin.can(AgentService.ROLES)) throw new BusinessRuleException("AI 에이전트 통계는 최고 관리자만 볼 수 있어요");
         LocalDate t = to == null ? jdbc.sql("SELECT CURDATE()").query(LocalDate.class).single() : to;
         LocalDate f = from == null ? t.minusDays(29) : from;
         if (f.isAfter(t)) throw new BusinessRuleException("시작일이 끝일보다 뒤예요");

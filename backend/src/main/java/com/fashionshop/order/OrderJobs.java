@@ -87,7 +87,10 @@ public class OrderJobs {
         int expired = 0;
         for (long id : due) {
             try {
-                tx.executeWithoutResult(s -> orders.closeUnpaid(id, "EXPIRED", "PAYMENT_EXPIRED", "결제 시간 초과", BY, null));
+                tx.executeWithoutResult(s -> {
+                    orders.closeUnpaid(id, "EXPIRED", "PAYMENT_EXPIRED", "결제 시간 초과", BY, null);
+                    notifier.paymentExpired(id, BY);   // 결제 기한 만료 알림 (아래 dispatchPending이 보내요)
+                });
                 expired++;
             } catch (RuntimeException e) {
                 log.error("주문 만료 실패 (order {}): {}", id, e.getMessage());

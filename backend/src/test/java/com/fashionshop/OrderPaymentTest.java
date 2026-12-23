@@ -421,6 +421,10 @@ class OrderPaymentTest extends IntegrationTest {
         jobs.runOnce();
         assertThat(jdbc.queryForObject("SELECT status FROM payment WHERE pg_order_no = ?", String.class, pg)).isEqualTo("PAYMENT_STATUS.EXPIRED");
         assertThat(status(orderNo)).isEqualTo("ORDER_STATUS.EXPIRED");
+        assertThat(jdbc.queryForObject("""
+                SELECT n.status FROM member_notification n JOIN orders o USING (order_id)
+                 WHERE o.order_no = ? AND n.notification_type = 'NOTIFICATION_TYPE.PAYMENT_EXPIRED'""", String.class, orderNo))
+                .isEqualTo("NOTIFICATION_STATUS.SENT");   // 결제 기한 만료 알림 (같은 작업이 바로 보내요)
         assertThat(reserved(last)).isZero();
         assertThat(jdbc.queryForList("SELECT DISTINCT r.status FROM stock_reservation r JOIN orders o USING (order_id) WHERE o.order_no = ?", String.class, orderNo))
                 .containsExactly("RESERVATION_STATUS.EXPIRED");

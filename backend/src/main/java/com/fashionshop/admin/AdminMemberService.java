@@ -159,7 +159,7 @@ public class AdminMemberService {
     // ================================================================ 도우미
 
     private static void require(ActiveAdmin admin) {
-        if (admin == null || !AdminCustomerService.CUSTOMER_ROLES.contains(admin.roleCode())) {
+        if (admin == null || !admin.can(AdminCustomerService.CUSTOMER_ROLES)) {
             throw new BusinessRuleException("고객 정보는 최고 관리자·고객센터 역할만 볼 수 있어요");
         }
     }

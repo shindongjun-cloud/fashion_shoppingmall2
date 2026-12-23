@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { can } from '../api/admin'
 import { Link, useNavigate } from 'react-router'
 import { ApiError } from '../api/auth'
 import { fetchDashboard, type Dashboard } from '../api/adminOrder'
@@ -7,6 +8,7 @@ import { ORDER_KEYWORDS } from './orderQuery'
 import { useAdmin } from './useAdmin'
 import { Donut, TrendChart } from './dashCharts'
 import { average, shortWon } from './dashUtil'
+import IntegrityCard from './IntegrityCard'
 
 // 메인 대시보드 (관리자 로그인 뒤 처음 보는 화면)
 // 위에서부터: 기간 탭(오늘·이번 달·올해) → 핵심 숫자 4개(지난 기간 같은 시점과 비교 ▲▼) → 오늘의 할 일 → 시간대·일·월별 그래프 → 분류·결제 수단 도넛 → 많이 팔린 상품
@@ -49,7 +51,7 @@ function KpiTile({ label, cur, prev, unit, since, lowerIsGood = false, note }: {
 
 export default function AdminOrderDashboardPage() {
   const { me } = useAdmin()
-  const canStats = !!me && STATS_ROLES.includes(me.roleCode)
+  const canStats = can(me, STATS_ROLES)
   const [period, setPeriod] = useState<Period>('DAY')
   const [d, setD] = useState<Dashboard | null>(null)
   const [today, setToday] = useState<Today | null>(null)
@@ -215,6 +217,7 @@ export default function AdminOrderDashboardPage() {
           </div>
         </div>
       )}
+      {me?.superAdmin && <IntegrityCard />}
       <p className="admin-muted">
         {canStats && '비교(▲▼)는 지난 기간의 같은 시점까지와 견줘요. 실결제는 결제일, 환불은 환불 완료일 기준이에요. '}
         할 일 숫자는 주문 수예요(배송 대기는 출고 수, 배송 중은 배송 수). 출고 기한은 결제일 + 3법정영업일이에요(전자상거래법 15조①, 검증 필요).

@@ -65,10 +65,15 @@ class ReviewFlowTest extends AdminOrderTestBase {
 
         // 관리자 답변
         reviews.reply(cs, reviewId, "예쁘게 입어 주셔서 감사해요");
+        reviews.reply(cs, reviewId, "예쁘게 입어 주셔서 감사해요!");   // 고쳐도 알림은 한 번만
         assertThat(new TestBrowser(port).get("/api/products/" + code + "/reviews").body()).contains("감사해요");
 
         // 광고 숨김 → 확정된 500P 회수, 상품 화면에서 사라짐
         reviews.hide(cs, reviewId, "AD");
+        assertThat(jdbc.queryForList("""
+                SELECT CONCAT(template_code, '|', COALESCE(related_target_text, '')) FROM member_notification
+                 WHERE customer_id = ? AND template_code IN ('REVIEW_REPLIED', 'REVIEW_HIDDEN') ORDER BY member_notification_id""", String.class, m.id()))
+                .containsExactly("REVIEW_REPLIED|", "REVIEW_HIDDEN|광고");
         assertThat(balance(m.id())).isEqualTo(290);
         assertThat(jdbc.queryForObject("SELECT status FROM point_earning WHERE review_id = ?", String.class, reviewId)).isEqualTo("POINT_EARNING_STATUS.CLAWED_BACK");
         assertThat(new TestBrowser(port).get("/api/products/" + code + "/reviews").body()).contains("\"count\":0");

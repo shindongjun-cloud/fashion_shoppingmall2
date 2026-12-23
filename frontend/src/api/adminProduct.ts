@@ -5,9 +5,9 @@ import { getJson } from './admin'
 export type ProductStatus = 'DRAFT' | 'ON_SALE' | 'PAUSED' | 'ENDED'
 export const PRODUCT_STATUS_LABEL: Record<string, string> = { DRAFT: '작성 중', ON_SALE: '판매 중', PAUSED: '일시 중지', ENDED: '판매 종료' }
 export const SALE_STATUS_LABEL: Record<string, string> = { ON_SALE: '판매 중', PAUSED: '일시 중지', ENDED: '단종' }
-/** 상품을 고칠 수 있는 역할 (서버 AdminProductService.EDIT_ROLES) */
-export const PRODUCT_EDIT_ROLES = ['SUPER', 'PRODUCT_MD']
-export const PRODUCT_VIEW_ROLES = ['SUPER', 'PRODUCT_MD', 'CS', 'WAREHOUSE', 'MARKETING']
+/** 상품을 고칠 수 있는 권한 (서버 AdminPermissions.PRODUCT_EDIT) */
+export const PRODUCT_EDIT_ROLES = 'product.edit'   // 권한 코드 (DB 역할 권한)
+export const PRODUCT_VIEW_ROLES = 'product.view'   // 권한 코드 (DB 역할 권한)
 
 export type ProductRow = {
   productCode: string

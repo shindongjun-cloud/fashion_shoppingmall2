@@ -26,8 +26,8 @@ import com.fashionshop.common.error.BusinessRuleException;
 @Service
 public class AdminInventoryService {
 
-    static final Set<String> VIEW_ROLES = Set.of("SUPER", "WAREHOUSE", "PRODUCT_MD", "CS");
-    static final Set<String> EDIT_ROLES = Set.of("SUPER", "WAREHOUSE");
+    static final String VIEW_ROLES = com.fashionshop.admin.AdminPermissions.INVENTORY_VIEW;
+    static final String EDIT_ROLES = com.fashionshop.admin.AdminPermissions.INVENTORY_EDIT;
     /** 승인이 필요한 조정 (재고가 사라지거나 실사로 바뀜) */
     static final Set<String> NEED_APPROVAL = Set.of("LOST", "DAMAGED", "DISPOSAL", "LIQUIDATION", "STOCKTAKE_DIFF");
     static final Set<String> GRADES = Set.of("NORMAL", "INSPECTION", "DEFECT", "HOLD");
@@ -181,7 +181,7 @@ public class AdminInventoryService {
     /** 쇼핑몰에 "품절"로 보일 기준: 판매 가능 ≤ 안전 재고 (오버셀 방지 여유분) */
     @Transactional
     public void setSafetyStock(ActiveAdmin admin, int value) {
-        require(admin, Set.of("SUPER"));
+        require(admin, com.fashionshop.admin.AdminPermissions.INVENTORY_SETTING);
         if (value < 0 || value > 100) throw new BusinessRuleException("안전 재고는 0~100개예요");
         jdbc.sql("UPDATE common_code SET setting_value = ?, updated_by = ? WHERE code_id = 'INVENTORY_SETTING.SAFETY_STOCK'")
                 .params(String.valueOf(value), actor(admin)).update();
@@ -320,11 +320,15 @@ public class AdminInventoryService {
     /** 승인: 만든 사람과 다른 관리자만 (DB CHECK) → 원장 반영 */
     @Transactional
     public void approve(ActiveAdmin admin, String adjustmentNo) {
-        require(admin, Set.of("SUPER", "WAREHOUSE"));
+        require(admin, com.fashionshop.admin.AdminPermissions.INVENTORY_ADJUST_APPROVE);
         Map<String, Object> a = jdbc.sql("SELECT stock_adjustment_id, status, created_by FROM stock_adjustment WHERE adjustment_no = ? FOR UPDATE")
                 .param(adjustmentNo).query().listOfRows().stream().findFirst().orElseThrow(() -> new BusinessRuleException("조정을 찾을 수 없어요"));
         if (!"STOCK_ADJUSTMENT_STATUS.PENDING_APPROVAL".equals(a.get("status"))) throw new BusinessRuleException("승인 대기인 조정이 아니에요");
         if (("ADMIN:" + admin.adminId()).equals(a.get("created_by"))) throw new BusinessRuleException("만든 사람이 아닌 다른 관리자가 승인해야 해요");
+        long qty = jdbc.sql("SELECT IFNULL(SUM(ABS(adjust_quantity)), 0) FROM stock_adjustment_item WHERE stock_adjustment_id = ?")
+                .param(a.get("stock_adjustment_id")).query(Long.class).single();
+        long limit = admin.limit(com.fashionshop.admin.AdminPermissions.INVENTORY_ADJUST_APPROVE).longValue();
+        if (qty > limit) throw new BusinessRuleException(String.format("수량 %,d개는 내 역할의 승인 한도(%,d개)를 넘어요 (AD-68)", qty, limit));
         String by = actor(admin);
         apply(((Number) a.get("stock_adjustment_id")).longValue(), by, admin.adminId());
     }
@@ -411,10 +415,12 @@ public class AdminInventoryService {
         return "시스템";
     }
 
-    static void require(ActiveAdmin admin, Set<String> roles) {
-        if (admin == null || !roles.contains(admin.roleCode())) {
-            throw new BusinessRuleException(roles == VIEW_ROLES ? "재고 관리는 최고 관리자·물류센터·상품 MD·고객센터 역할만 볼 수 있어요"
-                    : roles.size() == 1 ? "최고 관리자만 바꿀 수 있어요" : "재고를 바꾸는 일은 최고 관리자·물류센터 역할만 할 수 있어요");
+    static void require(ActiveAdmin admin, String roles) {
+        if (admin == null || !admin.can(roles)) {
+            throw new BusinessRuleException(VIEW_ROLES.equals(roles) ? "재고 관리는 최고 관리자·물류센터·상품 MD·고객센터 역할만 볼 수 있어요"
+                    : com.fashionshop.admin.AdminPermissions.INVENTORY_SETTING.equals(roles) ? "재고 설정 권한이 있는 관리자만 바꿀 수 있어요"
+                    : com.fashionshop.admin.AdminPermissions.INVENTORY_ADJUST_APPROVE.equals(roles) ? "재고 조정 승인 권한이 있는 관리자만 승인할 수 있어요"
+                    : "재고를 바꾸는 일은 최고 관리자·물류센터 역할만 할 수 있어요");
         }
     }
 

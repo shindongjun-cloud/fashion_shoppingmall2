@@ -53,6 +53,11 @@ public class OrderNotifier {
         record(orderId, "NOTIFICATION_TYPE.PAYMENT_DONE", "ORDER_PAID", null, by);
     }
 
+    /** 결제 기한 만료 알림을 대기로 남겨요 (만료 처리 거래 안에서). 담았던 상품은 다시 주문할 수 있다고 알려요 */
+    public void paymentExpired(long orderId, String by) {
+        record(orderId, "NOTIFICATION_TYPE.PAYMENT_EXPIRED", "ORDER_PAYMENT_EXPIRED", null, by);
+    }
+
     /** 배송 완료 알림을 대기로 남겨요 (호출하는 쪽 트랜잭션 안에서). 기준일 = 확정 예정일 */
     public void delivered(long orderId, LocalDateTime autoConfirmAt, String by) {
         record(orderId, "NOTIFICATION_TYPE.DELIVERED", "ORDER_DELIVERED", autoConfirmAt.toLocalDate(), by);
@@ -77,6 +82,7 @@ public class OrderNotifier {
     /**
      * 클레임 알림을 대기로 남겨요 (호출하는 쪽 거래 안). template:
      * CLAIM_RECEIVED(접수) / PICKUP_REGISTERED(회수 접수) / RETURN_REJECTED(반품 거절, 이의 기한 = 발송 + 7일) / REFUND_DONE(환불 완료) / EXCHANGE_SHIPPED(교환품 발송)
+     * / SOLD_OUT_CANCEL(판매 후 품절로 취소)
      */
     public void claim(long orderId, long claimId, String template, String by) {
         String type = switch (template) {
@@ -84,6 +90,11 @@ public class OrderNotifier {
             default -> "NOTIFICATION_TYPE." + template;
         };
         record(orderId, type, template, null, by, claimId);
+    }
+
+    /** 환불 계좌 요청 (직접 송금·지연배상금). 기준일 = 요청한 날(재요청마다 1건) */
+    public void refundAccountRequest(long orderId, LocalDate baseDate, String by) {
+        record(orderId, "NOTIFICATION_TYPE.REFUND_ACCOUNT_REQUEST", "REFUND_ACCOUNT_REQUEST", baseDate, by);
     }
 
     private void record(long orderId, String type, String template, LocalDate baseDate, String by) {
@@ -113,7 +124,7 @@ public class OrderNotifier {
     public int dispatchPending(String by) {
         List<Long> ids = jdbc.sql("""
                 SELECT member_notification_id FROM member_notification
-                 WHERE status = 'NOTIFICATION_STATUS.PENDING' AND template_code IN ('ORDER_PAID', 'ORDER_DELIVERED', 'ORDER_CONFIRM_SOON', 'CLAIM_RECEIVED', 'PICKUP_REGISTERED', 'RETURN_REJECTED', 'REFUND_DONE', 'EXCHANGE_SHIPPED')
+                 WHERE status = 'NOTIFICATION_STATUS.PENDING' AND template_code IN ('ORDER_PAID', 'ORDER_PAYMENT_EXPIRED', 'ORDER_DELIVERED', 'ORDER_CONFIRM_SOON', 'CLAIM_RECEIVED', 'PICKUP_REGISTERED', 'RETURN_REJECTED', 'REFUND_DONE', 'EXCHANGE_SHIPPED', 'REFUND_ACCOUNT_REQUEST', 'SOLD_OUT_CANCEL')
                  ORDER BY member_notification_id LIMIT 200""").query(Long.class).list();
         int done = 0;
         for (long id : ids) {
@@ -151,6 +162,10 @@ public class OrderNotifier {
                         : "주문 내역은 로그인 뒤 '주문내역'에서 볼 수 있어요.")
                         + "\n출고되면 배송 상태를 다시 알려 드려요.";
             }
+            case "ORDER_PAYMENT_EXPIRED" -> {
+                subject = "[주문 " + orderNo + "] 결제 시간이 지나 주문이 취소됐어요";
+                body = "결제를 마치지 않아 주문이 자동으로 취소됐어요. 결제된 금액은 없어요. 상품을 다시 원하시면 새로 주문해 주세요.";
+            }
             case "ORDER_DELIVERED" -> {
                 subject = "[주문 " + orderNo + "] 배송이 완료됐어요";
                 body = "주문하신 상품이 배송 완료됐어요. " + day + "에 자동으로 구매 확정돼요. 교환·반품은 구매 확정 전에 신청해 주세요.";
@@ -176,6 +191,16 @@ public class OrderNotifier {
             case "REFUND_DONE" -> {
                 subject = "[주문 " + orderNo + "] 환불을 마쳤어요 (" + claimNo + ")";
                 body = "결제 수단으로 환불했어요. 카드사에 따라 반영까지 며칠 걸릴 수 있어요. 금액은 주문 상세에서 볼 수 있어요.";
+            }
+            case "REFUND_ACCOUNT_REQUEST" -> {
+                subject = "[주문 " + orderNo + "] 환불받을 계좌를 알려 주세요";
+                body = "결제 수단으로 돌려 드릴 수 없는 환불(또는 늦어진 환불의 지연배상금)이 있어요. 로그인 뒤 '주문내역 > 주문 상세'에서 "
+                        + "본인 명의 계좌를 입력해 주시면 확인 후 송금해 드려요. 입력 전까지의 기간은 환불이 늦어진 기간에서 빼요.";
+            }
+            case "SOLD_OUT_CANCEL" -> {
+                subject = "[주문 " + orderNo + "] 상품이 품절되어 주문을 취소했어요" + (claimNo == null ? "" : " (" + claimNo + ")");
+                body = "죄송해요. 결제 뒤 재고가 부족해 일부(또는 전체) 상품을 보내 드릴 수 없게 됐어요. 그 상품 금액은 결제 수단으로 환불하고, "
+                        + "쓰신 쿠폰은 조건에 따라 돌려 드려요. 자세한 금액은 주문 상세에서 볼 수 있어요.";
             }
             default -> {   // EXCHANGE_SHIPPED
                 subject = "[주문 " + orderNo + "] 교환 상품을 보냈어요 (" + claimNo + ")";

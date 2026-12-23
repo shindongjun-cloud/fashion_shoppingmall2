@@ -37,9 +37,9 @@ import com.fashionshop.customer.CustomerAccountService;
 public class AdminOrderService {
 
     /** 목록 보기·배송 보류 */
-    public static final Set<String> VIEW_ROLES = Set.of("SUPER", "CS", "WAREHOUSE");
+    public static final String VIEW_ROLES = com.fashionshop.admin.AdminPermissions.ORDER_VIEW;
     /** 출고 지시·출고 취소 */
-    public static final Set<String> SHIP_ROLES = Set.of("SUPER", "WAREHOUSE");
+    public static final String SHIP_ROLES = com.fashionshop.admin.AdminPermissions.ORDER_SHIP;
     /** 이 시각(시) 전에 지시하면 오전 회차, 이후면 오후 회차 */
     public static final int PM_ROUND_FROM_HOUR = 13;
     public static final int MAX_BULK = 100;
@@ -599,8 +599,8 @@ public class AdminOrderService {
 
     // ================================================================ 도우미
 
-    static void require(ActiveAdmin admin, Set<String> roles, String message) {
-        if (admin == null || !roles.contains(admin.roleCode())) throw new BusinessRuleException(message);
+    static void require(ActiveAdmin admin, String permission, String message) {
+        if (admin == null || !admin.can(permission)) throw new BusinessRuleException(message);
     }
 
     private String actor(ActiveAdmin admin) {

@@ -7,6 +7,7 @@ import {
   registerPickup, sendBack, type ReturnDetail, type ReturnItem,
 } from '../api/claim'
 import { REFUND_STATUS_LABEL } from '../api/order'
+import { proposeAdditionalRefund } from '../api/adminOrder'
 import { ReasonDialog } from './orderUi'
 import { shortDt, won, ymd } from './orderQuery'
 
@@ -187,6 +188,10 @@ function ItemBox({ claimNo, it, canJudge, busy, run }: {
   const [photo, setPhoto] = useState<File | null>(null)
   const [reason, setReason] = useState('')
   const [judgeMemo, setJudgeMemo] = useState('')
+  const [addReason, setAddReason] = useState('DEFECT')
+  const [addMemo, setAddMemo] = useState('')
+  // 판정 변경 추가 환불(RF-120): 고객 사유로 환불을 마친 반품만
+  const canAdditional = canJudge && it.status === 'REFUNDED' && it.action === 'RETURN' && !it.sellerFault
   const canInspect = it.status === 'ARRIVED'
   const canDecide = canJudge && (it.status === 'INSPECTING' || it.status === 'ARRIVED')
   const canReopen = canJudge && it.status === 'REJECTED'
@@ -232,6 +237,17 @@ function ItemBox({ claimNo, it, canJudge, busy, run }: {
             {canDecide && <button type="button" className="btn-sub" disabled={busy}
               onClick={() => { if (window.confirm('거절할까요? 고객에게 거절 안내가 가고, 7일 이의 기간 뒤 반송해요.')) void run(() => judgeItem(claimNo, it.seq, 'REJECT', reason, judgeMemo.trim()), '거절했어요. 고객에게 안내를 보냈어요') }}>거절</button>}
           </div>
+        </div>
+      )}
+      {canAdditional && (
+        <div className="pack-form">
+          <label>판매자 사유로 변경 <select value={addReason} onChange={(e) => setAddReason(e.target.value)}>
+            {CONFIRM_REASONS.filter((o) => o.label.includes('(판매자)')).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select></label>
+          <input value={addMemo} onChange={(e) => setAddMemo(e.target.value)} maxLength={500} placeholder="바꾸는 이유 (이의 인용 내용, 필수)" />
+          <button type="button" className="btn-sub" disabled={busy || !addMemo.trim()}
+            onClick={() => void run(() => proposeAdditionalRefund(claimNo, it.seq, addReason, null, addMemo.trim()),
+              '추가 환불(뺀 배송비)을 제안했어요. 다른 관리자가 환불 관리 > 계좌 송금 처리에서 승인해요')}>추가 환불 제안</button>
         </div>
       )}
     </div>

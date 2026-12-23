@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { can } from '../api/admin'
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import { fetchLocations, fetchStock, type Location, type StockRow } from '../api/adminInventory'
@@ -22,7 +23,7 @@ const nextWeek = () => { const d = new Date(); d.setDate(d.getDate() + 7); retur
 // 발주서 만들기 / 고치기(작성 중일 때만). 재고 화면에서 고른 SKU는 ?skus=1,2,3 으로 넘어와 추천 수량·단가가 미리 채워져요
 export default function AdminPurchaseOrderNewPage() {
   const { me } = useOutletContext<AdminCtx>()
-  const canOrder = !!me && PURCHASE_ORDER_ROLES.includes(me.roleCode)
+  const canOrder = can(me, PURCHASE_ORDER_ROLES)
   const [params] = useSearchParams()
   const editNo = params.get('edit')
   const nav = useNavigate()

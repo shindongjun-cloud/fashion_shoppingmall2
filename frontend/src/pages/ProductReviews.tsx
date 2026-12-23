@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 import { SIZE_FEEL, fetchProductReviews, type ProductReviews as Data } from '../api/review'
 
 const stars = (n: number) => '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n)
@@ -27,6 +28,7 @@ export default function ProductReviews({ productCode, onSummary }: { productCode
   return (
     <section className="reviews" id="reviews">
       <h2>리뷰 {data.count > 0 && <small>{data.count}개</small>}</h2>
+      <p className="review-policy-link"><Link to="/policy/reviews">리뷰 운영 정책</Link> · 모든 리뷰는 적립금(글 100P·사진 500P)을 받고 쓴 리뷰예요</p>
       {data.count === 0 ? <p className="hint">아직 리뷰가 없어요. 구매하신 분만 배송 완료 뒤 쓸 수 있어요.</p> : <>
         <div className="review-summary">
           <div className="review-avg"><strong>{data.average.toFixed(1)}</strong><span className="stars">{stars(Math.round(data.average))}</span></div>

@@ -25,7 +25,7 @@ export const REVIEW_STATUS_LABEL: Record<string, string> = { POSTED: '게시', H
 export const PRIVATE_REASON_LABEL: Record<string, string> = {
   ABUSE: '욕설·비방', AD: '광고', PRIVACY: '개인정보 노출', RETURNED: '반품 완료(자동)', AUTHOR_DELETE: '작성자 삭제', WITHDRAW: '탈퇴',
 }
-export const REVIEW_ADMIN_ROLES = ['SUPER', 'CS', 'MARKETING']
+export const REVIEW_ADMIN_ROLES = 'review.manage'   // 권한 코드 (DB 역할 권한)
 
 export async function fetchProductReviews(code: string, q: { sort?: string; photo?: boolean; page?: number }) {
   const p = new URLSearchParams()

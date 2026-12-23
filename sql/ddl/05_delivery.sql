@@ -123,7 +123,7 @@ CREATE TABLE return_shipment (
   return_shipment_id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '회수ID: (회수ID, 주문ID)도 UK',
   return_shipment_no               VARCHAR(30) NOT NULL COMMENT '회수번호: 고객 문의·관리자 화면용',
   pickup_request_key               VARCHAR(100) NULL COMMENT '회수 요청 키: 같은 회수가 두 번 접수되는 것(기사 두 번 방문)을 막아요. 간편 수거면 필수',
-  order_id                         BIGINT UNSIGNED NOT NULL COMMENT '주문ID: 신청 없는 반품만 처음에 비어 있을 수 있어요',
+  order_id                         BIGINT UNSIGNED NULL COMMENT '주문ID: 신청 없는 반품만 처음에 비어 있을 수 있어요',
   original_delivery_id             BIGINT UNSIGNED NULL COMMENT '원래 배송ID: 돌아오는 물건이 나갔던 배송. 반송이면 필수',
   return_type                      VARCHAR(71) NOT NULL COMMENT '회수 구분: 반품 수거, 교환 수거, 오배송 회수, 반송, 신청 없는 반품',
   pickup_request_type              VARCHAR(71) NOT NULL COMMENT '회수 접수 방식 구분: 간편 수거, 관리자 수동, 고객 직접 발송',

@@ -81,7 +81,7 @@ const specs = {
       pickup_fail_count: 'INT NOT NULL DEFAULT 0', last_pickup_fail_reason: 'VARCHAR(300) NULL',
     },
     uk: [{ cols: ['return_shipment_no'] }, { cols: ['pickup_request_key'], note: 'DL-64' }, { cols: ['carrier_code', 'tracking_no'], note: 'DL-86' }, { cols: ['return_shipment_id', 'order_id'], note: '메모·클레임 복합 FK 대상' }],
-    ukNull: ['pickup_request_key', 'carrier_code', 'tracking_no'],
+    ukNull: ['pickup_request_key', 'carrier_code', 'tracking_no', 'order_id'],   // 신청 없는 반품은 주문ID가 처음에 비어요(V42, 2026-12-23)
     idx: ['order_id', 'status'],
     checks: [
       ['request_key', "pickup_request_type <> 'PICKUP_REQUEST_TYPE.EASY_PICKUP' OR pickup_request_key IS NOT NULL", 'DL-64'],

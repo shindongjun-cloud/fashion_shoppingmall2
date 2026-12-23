@@ -57,7 +57,7 @@ import AdminReviewsPage from './admin/AdminReviewsPage'
 import AdminStatsPage from './admin/AdminStatsPage'
 import AdminWithdrawalsPage from './admin/AdminWithdrawalsPage'
 import MyReviewsPage from './pages/MyReviewsPage'
-import { GuidePage, PrivacyPage, TermsPage } from './pages/PolicyPages'
+import { GuidePage, PrivacyPage, ReviewPolicyPage, TermsPage } from './pages/PolicyPages'
 
 // 주소 → 화면
 const router = createBrowserRouter([
@@ -79,6 +79,7 @@ const router = createBrowserRouter([
       { path: '/policy/terms', element: <TermsPage /> },
       { path: '/policy/privacy', element: <PrivacyPage /> },
       { path: '/policy/guide', element: <GuidePage /> },
+      { path: '/policy/reviews', element: <ReviewPolicyPage /> },
       { path: '/my/reviews', element: <MyShell en="REVIEW" title="내 리뷰"><MyReviewsPage /></MyShell> },
       { path: '/cart', element: <CartPage /> },
       { path: '/checkout', element: <CheckoutPage /> },

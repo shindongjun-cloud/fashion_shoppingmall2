@@ -29,8 +29,8 @@ import com.fashionshop.product.catalog.ProductCatalogService;
 @Service
 public class AdminProductService {
 
-    static final Set<String> EDIT_ROLES = Set.of("SUPER", "PRODUCT_MD");
-    static final Set<String> VIEW_ROLES = Set.of("SUPER", "PRODUCT_MD", "CS", "WAREHOUSE", "MARKETING");
+    static final String EDIT_ROLES = com.fashionshop.admin.AdminPermissions.PRODUCT_EDIT;
+    static final String VIEW_ROLES = com.fashionshop.admin.AdminPermissions.PRODUCT_VIEW;
 
     private final JdbcClient jdbc;
     private final DbSession session;
@@ -270,7 +270,7 @@ public class AdminProductService {
                 p.get("season_year") == null ? null : ((Number) p.get("season_year")).intValue(), code((String) p.get("season_term")), groupId,
                 (String) p.get("size_group_name"), sizes, code((String) p.get("notice_category_code")), (String) p.get("product_description"),
                 (int) num(p, "max_order_quantity"), (String) p.get("return_limit_reason"), code((String) p.get("status")),
-                (LocalDateTime) p.get("sale_start_at"), colors, media, measures, notices, prices, gate(id), EDIT_ROLES.contains(admin.roleCode()));
+                (LocalDateTime) p.get("sale_start_at"), colors, media, measures, notices, prices, gate(id), admin.can(EDIT_ROLES));
     }
 
     /** 판매 관문(P-28) 미리 보기: 지금 판매 시작하면 막히는 이유들 */
@@ -590,9 +590,9 @@ public class AdminProductService {
         return "ADMIN:" + admin.adminId();
     }
 
-    static void require(ActiveAdmin admin, Set<String> roles) {
-        if (admin == null || !roles.contains(admin.roleCode())) {
-            throw new BusinessRuleException(roles == EDIT_ROLES ? "상품을 고치는 일은 최고 관리자·상품 MD 역할만 할 수 있어요"
+    static void require(ActiveAdmin admin, String roles) {
+        if (admin == null || !admin.can(roles)) {
+            throw new BusinessRuleException(EDIT_ROLES.equals(roles) ? "상품을 고치는 일은 최고 관리자·상품 MD 역할만 할 수 있어요"
                     : "상품 관리는 최고 관리자·상품 MD·고객센터·물류센터·마케팅 역할만 볼 수 있어요");
         }
     }

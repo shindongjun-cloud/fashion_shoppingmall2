@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import {
@@ -8,6 +9,7 @@ import {
 } from '../api/adminInventory'
 import { PURCHASE_ORDER_ROLES } from '../api/purchase'
 import { Pager } from './orderUi'
+import { previewSoldOut, runSoldOut, type SoldOutCandidate } from '../api/adminOrder'
 import { shortDt } from './orderQuery'
 import type { AdminCtx } from './useAdmin'
 
@@ -22,7 +24,8 @@ const VIEWS = [
 // 재고 관리 (카페24 "재고 관리·품절 재고 관리·안전 재고 관리" 참고). 줄을 누르면 위치·등급별 잔고와 원장, 입고·조정
 export default function AdminInventoryPage() {
   const { me } = useOutletContext<AdminCtx>()
-  const canEdit = !!me && INVENTORY_EDIT_ROLES.includes(me.roleCode)
+  const canEdit = can(me, INVENTORY_EDIT_ROLES)
+  const canSoldOut = can(me, 'payment.cancel')   // 판매 후 품절 취소는 돈을 돌려주는 일
   const [params, setParams] = useSearchParams()
   const view = params.get('view') ?? 'ALL'
   const [keyword, setKeyword] = useState(params.get('keyword') ?? '')
@@ -32,7 +35,7 @@ export default function AdminInventoryPage() {
   const [locations, setLocations] = useState<Location[]>([])
   const [reload, setReload] = useState(0)
   const [picked, setPicked] = useState<number[]>([])
-  const canOrder = !!me && PURCHASE_ORDER_ROLES.includes(me.roleCode)
+  const canOrder = can(me, PURCHASE_ORDER_ROLES)
   const nav = useNavigate()
   // 품절·품절 임박 화면에서만 골라서 바로 발주서로
   const pickable = canOrder && (view === 'SOLD_OUT' || view === 'LOW')
@@ -84,7 +87,7 @@ export default function AdminInventoryPage() {
             <option value="AVAILABLE_ASC">판매 가능 적은 순</option>
             <option value="SOLD_DESC">30일 판매 많은 순</option>
           </select>
-          {data && <SafetyStock value={data.safetyStock} canEdit={me?.roleCode === 'SUPER'} onSaved={() => setReload((r) => r + 1)} />}
+          {data && <SafetyStock value={data.safetyStock} canEdit={can(me, 'inventory.setting')} onSaved={() => setReload((r) => r + 1)} />}
           {canEdit && <ReceiveForm locations={locations} onDone={() => setReload((r) => r + 1)} />}
           {pickable && <button type="button" className="btn-dark" disabled={picked.length === 0}
             onClick={() => nav(`/admin/purchase-orders/new?skus=${picked.join(',')}`)}>발주서 만들기{picked.length > 0 && ` (${picked.length})`}</button>}
@@ -123,7 +126,7 @@ export default function AdminInventoryPage() {
                     <td className="num">{r.incoming > 0 ? <b className="num-blue" title="확정·부분 입고 발주에서 아직 안 들어온 수량">{r.incoming}</b> : '-'}</td>
                     <td className="num">{r.sold30d}</td>
                   </tr>
-                  {open === r.skuId && <tr className="work-row"><td colSpan={cols}><SkuPanel skuId={r.skuId} canEdit={canEdit} locations={locations} onChanged={() => setReload((x) => x + 1)} /></td></tr>}
+                  {open === r.skuId && <tr className="work-row"><td colSpan={cols}><SkuPanel skuId={r.skuId} skuCode={r.skuCode} canEdit={canEdit} canSoldOut={canSoldOut} locations={locations} onChanged={() => setReload((x) => x + 1)} /></td></tr>}
                 </Fragment>
               ))}
             </tbody>
@@ -184,7 +187,9 @@ function ReceiveForm({ locations, onDone }: { locations: Location[]; onDone: () 
   )
 }
 
-function SkuPanel({ skuId, canEdit, locations, onChanged }: { skuId: number; canEdit: boolean; locations: Location[]; onChanged: () => void }) {
+function SkuPanel({ skuId, skuCode, canEdit, canSoldOut, locations, onChanged }: {
+  skuId: number; skuCode: string; canEdit: boolean; canSoldOut: boolean; locations: Location[]; onChanged: () => void
+}) {
   const [d, setD] = useState<SkuDetail | null>(null)
   const [type, setType] = useState('STOCKTAKE_DIFF')
   const [from, setFrom] = useState('')
@@ -253,7 +258,48 @@ function SkuPanel({ skuId, canEdit, locations, onChanged }: { skuId: number; can
             </div>
           </div>
         )}
+        {canSoldOut && <SoldOutStep skuCode={skuCode} onChanged={() => { load(); onChanged() }} />}
       </div>
+    </div>
+  )
+}
+
+/**
+ * 판매 후 품절 취소 (IV-185, O-182): 결제 뒤 재고가 모자란 게 드러나면 결제가 늦은 주문부터 취소·환불하고 고객에게 품절 알림.
+ * 재고 수량(파손·분실)은 위 "재고 조정"으로 따로 맞춰요(2인 승인)
+ */
+function SoldOutStep({ skuCode, onChanged }: { skuCode: string; onChanged: () => void }) {
+  const [list, setList] = useState<SoldOutCandidate[] | null>(null)
+  const [count, setCount] = useState('1')
+  const [why, setWhy] = useState('')
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = () => previewSoldOut(skuCode).then(setList, () => setList([]))
+  return (
+    <div className="work-step">
+      <h3>판매 후 품절 취소</h3>
+      {msg && <p className={`work-note ${msg.ok ? 'ok' : 'bad'}`}>{msg.text}</p>}
+      {list === null
+        ? <button type="button" className="btn-sub small" onClick={() => void load()}>예약한 주문 보기</button>
+        : <>
+          <p className="admin-muted">출고 전 예약 {list.length}건 (결제 늦은 순 — 이 순서로 취소해요)</p>
+          <table className="pick-table"><tbody>
+            {list.slice(0, 5).map((c) => <tr key={`${c.orderNo}-${c.orderItemSeq}`}><td className="mono">{c.orderNo}-{c.orderItemSeq}</td><td>{c.paidAt ? shortDt(c.paidAt) : '-'}</td></tr>)}
+          </tbody></table>
+          <div className="pack-form">
+            <input type="number" min={1} max={50} value={count} onChange={(e) => setCount(e.target.value)} aria-label="모자란 수량" />
+            <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="품절 사유 (필수, 예: 검수 중 파손 2개)" />
+            <button type="button" className="btn-dark" disabled={busy || !why.trim() || list.length === 0}
+              onClick={() => {
+                if (!window.confirm(`결제가 늦은 주문부터 ${count}개를 취소하고 환불할까요? 고객에게 품절 안내가 가요.`)) return
+                setBusy(true)
+                runSoldOut(skuCode, Number(count), why.trim()).then((r) => {
+                  setMsg({ ok: r.skipped.length === 0, text: `${r.canceled.length}건 취소했어요` + (r.skipped.length ? ` · 건너뜀: ${r.skipped.join(' / ')}` : '') })
+                  setWhy(''); void load(); onChanged()
+                }, (e) => setMsg({ ok: false, text: e instanceof ApiError ? e.message : '처리하지 못했어요' })).finally(() => setBusy(false))
+              }}>품절 취소</button>
+          </div>
+        </>}
     </div>
   )
 }

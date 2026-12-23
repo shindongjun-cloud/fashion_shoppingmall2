@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import type { Page } from '../api/admin'
@@ -9,7 +10,7 @@ import { useAdmin } from './useAdmin'
 import { PaymentCancelDialog } from './PaymentCancelDialog'
 import { CANCEL_ROLES } from '../api/adminOrder'
 
-const SHIP_ROLES = ['SUPER', 'WAREHOUSE']
+const SHIP_ROLES = 'order.ship'
 const SORTS = [
   { value: 'SHIP_DUE', label: '출고 기한 빠른 순' },
   { value: 'PAID_ASC', label: '결제일 오래된 순' },
@@ -20,7 +21,7 @@ const SORTS = [
 // 탭: 출고 대기 / 배송 보류. 목록에는 가린 이름만 (내려받기·수령자 원문 보기 없음)
 export default function AdminPreparePage() {
   const { me } = useAdmin()
-  const canShip = SHIP_ROLES.includes(me?.roleCode ?? '')
+  const canShip = can(me, SHIP_ROLES)
   const [params, setParams] = useSearchParams()
   const tab = params.get('tab') === 'HOLD' ? 'HOLD' : 'PREPARE'
   const [query, setQuery] = useOrderQuery()
@@ -31,7 +32,7 @@ export default function AdminPreparePage() {
   const [result, setResult] = useState<{ title: string; r: BulkResult } | null>(null)
   const [holding, setHolding] = useState(false)
   const [canceling, setCanceling] = useState(false)
-  const canCancel = CANCEL_ROLES.includes(me?.roleCode ?? '')
+  const canCancel = can(me, CANCEL_ROLES)
   const [counts, setCounts] = useState<{ PREPARE?: number; HOLD?: number }>({})
 
   const [reloadKey, setReloadKey] = useState(0)   // 처리 뒤 목록 다시 불러오기

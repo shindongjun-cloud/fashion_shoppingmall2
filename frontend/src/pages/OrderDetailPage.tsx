@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { abandonOrder, confirmOrder, fetchOrder, guestLogout, REFUND_STATUS_LABEL, reportNotReceived, formatDateTime, ITEM_STATUS_LABEL, ORDER_STATUS_LABEL, type OrderDetail, TRACK_STEP_LABEL } from '../api/order'
 import { formatPrice } from '../api/product'
 import ClaimSection from './ClaimSection'
+import RefundAccountSection from './RefundAccountSection'
 
 // 주문 상세: 상품(주문 당시 이름·가격 그대로), 금액, 배송지, 결제 정보. 결제 대기면 남은 시간과 "주문 취소"
 export default function OrderDetailPage() {
@@ -152,6 +153,7 @@ export default function OrderDetailPage() {
         </div>
       </div>
 
+      {!guest && o.status === 'PAID' && <RefundAccountSection orderNo={o.orderNo} />}
       {o.status !== 'PENDING' && o.status !== 'EXPIRED' && <ClaimSection orderNo={o.orderNo} onChanged={() => { void load() }} />}
 
       {o.status === 'PENDING' && (

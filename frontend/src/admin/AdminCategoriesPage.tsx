@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { useOutletContext } from 'react-router'
 import { ApiError } from '../api/auth'
 import { PRODUCT_EDIT_ROLES, createCategory, createColor, createSizeGroup, fetchMasters, renameCategory, type Masters } from '../api/adminProduct'
@@ -7,7 +8,7 @@ import type { AdminCtx } from './useAdmin'
 // 상품 분류 관리 + 컬러·사이즈 그룹 (카페24 "상품 분류 관리·옵션 관리" 참고). 분류는 3단계, 상품은 맨 아래 분류에만 붙어요
 export default function AdminCategoriesPage() {
   const { me } = useOutletContext<AdminCtx>()
-  const canEdit = !!me && PRODUCT_EDIT_ROLES.includes(me.roleCode)
+  const canEdit = can(me, PRODUCT_EDIT_ROLES)
   const [m, setM] = useState<Masters | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)

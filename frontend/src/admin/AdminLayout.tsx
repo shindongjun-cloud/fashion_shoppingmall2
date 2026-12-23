@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router'
-import { adminLogout, fetchAdminMe, type AdminMe } from '../api/admin'
+import { adminLogout, fetchAdminMe, type AdminMe, can } from '../api/admin'
 import { PURCHASE_VIEW_ROLES } from '../api/purchase'
 import { STATS_ROLES, WITHDRAWAL_ROLES } from '../api/stats'
 import type { AdminCtx } from './useAdmin'
@@ -9,11 +9,11 @@ import type { AdminCtx } from './useAdmin'
 // - 로그인 안 했으면 → /admin/login
 // - 첫 설정 전(임시 비밀번호)이면 → /admin/setup 만 쓸 수 있어요 (AD-73)
 
-const ORDER_ROLES = ['SUPER', 'CS', 'WAREHOUSE']   // 백엔드 AdminOrderService.VIEW_ROLES와 같게
-const PRODUCT_ROLES = ['SUPER', 'PRODUCT_MD', 'CS', 'WAREHOUSE', 'MARKETING']
-const INVENTORY_ROLES = ['SUPER', 'WAREHOUSE', 'PRODUCT_MD', 'CS']
-const BENEFIT_ROLES = ['SUPER', 'MARKETING', 'CS', 'FINANCE']
-const CUSTOMER_ROLES = ['SUPER', 'CS']   // 백엔드 AdminCustomerService.CUSTOMER_ROLES와 같게
+const ORDER_ROLES = 'order.view'   // 권한 코드 (DB 역할 권한)
+const PRODUCT_ROLES = 'product.view'
+const INVENTORY_ROLES = 'inventory.view'
+const BENEFIT_ROLES = 'benefit.view'
+const CUSTOMER_ROLES = 'customer.view'
 
 export default function AdminLayout() {
   const [me, setMe] = useState<AdminMe | null | undefined>(undefined)   // undefined = 확인 중
@@ -39,13 +39,13 @@ export default function AdminLayout() {
   if (!me && path !== '/admin/login') return <Navigate to="/admin/login" replace />
   if (me?.setup && path !== '/admin/setup') return <Navigate to="/admin/setup" replace />
   // 주문을 볼 수 있는 역할(최고 관리자·고객센터·물류센터)은 주문 대시보드부터, 나머지는 고객 화면부터
-  const canOrders = !!me && ORDER_ROLES.includes(me.roleCode)
-  const canProducts = !!me && PRODUCT_ROLES.includes(me.roleCode)
-  const canInventory = !!me && INVENTORY_ROLES.includes(me.roleCode)
-  const canPurchase = !!me && PURCHASE_VIEW_ROLES.includes(me.roleCode)
-  const canBenefits = !!me && BENEFIT_ROLES.includes(me.roleCode)
-  const canStats = !!me && STATS_ROLES.includes(me.roleCode)
-  const canCustomers = !!me && CUSTOMER_ROLES.includes(me.roleCode)
+  const canOrders = can(me, ORDER_ROLES)
+  const canProducts = can(me, PRODUCT_ROLES)
+  const canInventory = can(me, INVENTORY_ROLES)
+  const canPurchase = can(me, PURCHASE_VIEW_ROLES)
+  const canBenefits = can(me, BENEFIT_ROLES)
+  const canStats = can(me, STATS_ROLES)
+  const canCustomers = can(me, CUSTOMER_ROLES)
   const home = canOrders ? '/admin/orders' : canProducts ? '/admin/products' : canStats ? '/admin/stats' : '/admin/customers'
   if (me && !me.setup && (path === '/admin/login' || path === '/admin/setup' || path === '/admin')) {
     return <Navigate to={home} replace />
@@ -84,7 +84,7 @@ export default function AdminLayout() {
       ...(canStats ? [['/admin/stats?tab=buyers', '구매액 상위 회원'] as MenuItem] : []),
       ...(canBenefits ? [['/admin/points', '회원 적립금 관리'] as MenuItem] : []),
       ...(canCustomers ? [['/admin/customers/logins', '회원 접속 관리'] as MenuItem] : []),
-      ...(WITHDRAWAL_ROLES.includes(me.roleCode) ? [['/admin/withdrawals', '탈퇴 회원 관리'] as MenuItem] : []),
+      ...(can(me, WITHDRAWAL_ROLES) ? [['/admin/withdrawals', '탈퇴 회원 관리'] as MenuItem] : []),
     ] },
     { title: '통계', icon: 'stats', show: canStats, items: [
       ['/admin/stats', '통계 대시보드'], ['/admin/stats?tab=sales', '매출 분석'], ['/admin/stats?tab=products', '상품 분석'],

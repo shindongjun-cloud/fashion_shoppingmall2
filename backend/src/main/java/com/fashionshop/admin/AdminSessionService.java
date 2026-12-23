@@ -24,7 +24,7 @@ import com.fashionshop.common.error.BusinessRuleException;
  * - 임시 비밀번호(등록 상태)로 들어오면 "첫 설정" 세션: 비밀번호 변경·OTP 등록·서약 전에는 다른 화면 불가(AD-73)
  * - 세션: 최대 8시간(AD-25), 30분 동안 아무것도 안 하면 만료
  * - 쿠키에는 토큰 원문, DB에는 검색값(HMAC)만
- * - 허용 IP(설정 shop.admin.allowed-ips)에서 접속했는지 세션에 기록 → 아니면 개인정보 열람을 막아요
+ * - 허용 IP(공통 코드 "관리자 허용 IP"의 CIDR 대역, AdminAllowedIps)에서 접속했는지 세션에 기록 → 아니면 개인정보 열람을 막아요
  */
 @Service
 public class AdminSessionService {
@@ -42,26 +42,41 @@ public class AdminSessionService {
 
     /** 요청마다 확인한 관리자. setup = 첫 설정 전(다른 화면 불가), mfaRecent = 10분 안에 OTP를 넣었음 (DB 시계로 계산) */
     public record ActiveAdmin(long adminId, long sessionId, String roleCode, boolean superAdmin, boolean setup,
-                              boolean allowedIp, boolean mfaRecent) {
+                              boolean allowedIp, boolean mfaRecent, java.util.Map<String, java.math.BigDecimal> permissions) {
+
+        /** DB를 거치지 않고 만들 때(테스트·데모 기록 만들기): 처음 권한표(V40)와 같은 권한 */
+        public ActiveAdmin(long adminId, long sessionId, String roleCode, boolean superAdmin, boolean setup, boolean allowedIp, boolean mfaRecent) {
+            this(adminId, sessionId, roleCode, superAdmin, setup, allowedIp, mfaRecent, AdminPermissions.defaults(roleCode));
+        }
+
+        /** 이 권한이 지금 있나 (AD-39: 관리자 사용 + 역할 사용 + 그 시각 역할 권한 최신 행이 부여) */
+        public boolean can(String permissionCode) {
+            return permissions != null && permissions.containsKey(permissionCode);
+        }
+
+        /** 승인 권한의 한도 (없으면 0) */
+        public java.math.BigDecimal limit(String permissionCode) {
+            return permissions == null ? java.math.BigDecimal.ZERO : permissions.getOrDefault(permissionCode, java.math.BigDecimal.ZERO);
+        }
     }
 
     private final JdbcClient jdbc;
     private final CryptoService crypto;
     private final PasswordEncoder passwordEncoder;
     private final DbSession dbSession;
-    private final List<String> allowedIps;
+    private final AdminAllowedIps allowedIps;
     private final SecureRandom random = new SecureRandom();
     private final String dummyHash;
     private final AdminLoginCodes codes;
 
     public AdminSessionService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder, DbSession dbSession,
-                               @Value("${shop.admin.allowed-ips:127.0.0.1,0:0:0:0:0:0:0:1,::1}") List<String> allowedIps, AdminLoginCodes codes) {
+                               AdminAllowedIps allowedIps, AdminLoginCodes codes) {
         this.codes = codes;
         this.jdbc = jdbc;
         this.crypto = crypto;
         this.passwordEncoder = passwordEncoder;
         this.dbSession = dbSession;
-        this.allowedIps = allowedIps.stream().map(String::trim).toList();
+        this.allowedIps = allowedIps;
         this.dummyHash = passwordEncoder.encode("dummy-admin-password-for-timing");
     }
 
@@ -110,7 +125,7 @@ public class AdminSessionService {
                 INSERT INTO admin_session (admin_id, session_token_hash, device_name, ip_hash, ip_masked, is_allowed_ip,
                                            mfa_verified_at, last_activity_at, expires_at, created_by, updated_by)
                 VALUES (?, ?, ?, ?, ?, ?, IF(?, NULL, NOW(3)), NOW(3), NOW(3) + INTERVAL ? HOUR, ?, ?)""")
-                .params(adminId, tokenHash(token), device, crypto.hash("ip:" + ip), maskIp(ip), allowedIps.contains(ip) ? 1 : 0,
+                .params(adminId, tokenHash(token), device, crypto.hash("ip:" + ip), maskIp(ip), allowedIps.allows(ip) ? 1 : 0,
                         registered, SESSION_HOURS, by, by)
                 .update();
         long sessionId = jdbc.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
@@ -185,7 +200,7 @@ public class AdminSessionService {
                        s.mfa_verified_at > NOW(3) - INTERVAL 10 MINUTE AS mfa_recent,
                        s.expires_at > NOW(3) AND s.last_activity_at > NOW(3) - INTERVAL ? MINUTE AS alive,
                        s.last_activity_at < NOW(3) - INTERVAL 1 MINUTE AS touch,
-                       a.status, r.role_code, r.is_super_admin
+                       a.status, r.role_code, r.is_super_admin, r.role_id
                   FROM admin_session s JOIN admin a ON a.admin_id = s.admin_id
                   LEFT JOIN admin_role r ON r.role_id = a.role_id AND r.status = 'USE_STATUS.ACTIVE'
                  WHERE s.session_token_hash = ? AND s.status = 'ADMIN_SESSION_STATUS.ACTIVE'""")
@@ -207,7 +222,25 @@ public class AdminSessionService {
                     .params("ADMIN:" + adminId, sessionId).update();
         }
         return Optional.of(new ActiveAdmin(adminId, sessionId, (String) r.get("role_code"), truthy(r.get("is_super_admin")),
-                setup, truthy(r.get("is_allowed_ip")), truthy(r.get("mfa_recent"))));
+                setup, truthy(r.get("is_allowed_ip")), truthy(r.get("mfa_recent")), permissionsOf(((Number) r.get("role_id")).longValue())));
+    }
+
+    /**
+     * 역할이 지금 가진 권한 → 한도 (AD-39). (역할, 권한)마다 시작이 지난 최신 행이 "부여"이고 권한 기준이 사용 중인 것만.
+     * 역할 사용 여부는 위 조회(r.status)가 이미 걸러요
+     */
+    public java.util.Map<String, java.math.BigDecimal> permissionsOf(long roleId) {
+        java.util.Map<String, java.math.BigDecimal> m = new java.util.LinkedHashMap<>();
+        jdbc.sql("""
+                SELECT p.permission_code, rp.limit_value
+                  FROM admin_role_permission rp JOIN admin_permission p ON p.permission_id = rp.permission_id
+                 WHERE rp.role_id = ? AND p.status = 'USE_STATUS.ACTIVE' AND rp.status = 'ROLE_PERMISSION_STATUS.GRANTED'
+                   AND rp.start_at = (SELECT MAX(x.start_at) FROM admin_role_permission x
+                                       WHERE x.role_id = rp.role_id AND x.permission_id = rp.permission_id AND x.start_at <= NOW(3))""")
+                .param(roleId).query().listOfRows()
+                .forEach(x -> m.put((String) x.get("permission_code"),
+                        x.get("limit_value") == null ? java.math.BigDecimal.ZERO : new java.math.BigDecimal(x.get("limit_value").toString())));
+        return java.util.Collections.unmodifiableMap(m);
     }
 
     /** 개인정보 보기 전 재인증 (최근 10분 안에 OTP를 넣었어야 해요). 맞으면 세션의 마지막 2단계 인증 일시를 지금으로 */
@@ -240,7 +273,7 @@ public class AdminSessionService {
 
     /** 내 정보 (화면 머리글용) */
     public record Me(long adminId, String email, String name, String roleCode, String roleName, boolean superAdmin,
-                     boolean setup, boolean allowedIp) {
+                     boolean setup, boolean allowedIp, java.util.List<String> permissions) {
     }
 
     @Transactional(readOnly = true)
@@ -250,7 +283,8 @@ public class AdminSessionService {
                   FROM admin a JOIN admin_role r ON r.role_id = a.role_id WHERE a.admin_id = ?""")
                 .param(a.adminId())
                 .query((rs, i) -> new Me(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
-                        a.superAdmin(), a.setup(), a.allowedIp()))
+                        a.superAdmin(), a.setup(), a.allowedIp(),
+                        a.permissions() == null ? java.util.List.of() : java.util.List.copyOf(a.permissions().keySet())))
                 .single();
     }
 

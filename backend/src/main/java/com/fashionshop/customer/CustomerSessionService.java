@@ -43,7 +43,10 @@ public class CustomerSessionService {
     /** 없는 아이디도 비밀번호 확인과 비슷한 시간이 걸리게 하려고 쓰는 가짜 해시 (응답 시간으로 아이디가 있는지 알아내지 못하게) */
     private final String dummyHash;
 
-    public CustomerSessionService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder) {
+    private final MemberNotifier notifier;
+
+    public CustomerSessionService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder, MemberNotifier notifier) {
+        this.notifier = notifier;
         this.jdbc = jdbc;
         this.crypto = crypto;
         this.passwordEncoder = passwordEncoder;
@@ -94,7 +97,23 @@ public class CustomerSessionService {
             jdbc.sql("UPDATE login_method SET fail_count = 0, updated_by = ? WHERE login_method_id = ?")
                     .params("CUSTOMER:" + memberId, methodId).update();
         }
+        noticeNewPlace(memberId, ipMasked);
         return openSession(memberId, "LOGIN_METHOD_TYPE.OWN", remember, ipMasked);
+    }
+
+    /**
+     * 새 기기 로그인 알림: 전에 로그인한 적이 있는데, 최근 3개월(세션 보관 기간, C-100) 동안 이 접속 IP(가린 값)로 로그인한 적이 없으면 알려요.
+     * 기기 정보는 저장하지 않아서 접속 IP 대역으로 판단해요. 가입 직후 첫 로그인은 알리지 않아요
+     */
+    private void noticeNewPlace(long memberId, String ipMasked) {
+        if (ipMasked == null) return;
+        var r = jdbc.sql("""
+                SELECT COUNT(*) AS total, SUM(ip_masked = ?) AS same FROM session
+                 WHERE customer_id = ? AND session_type = 'SESSION_TYPE.LOGIN' AND created_at > NOW(3) - INTERVAL 3 MONTH""")
+                .params(ipMasked, memberId).query().singleRow();
+        long total = ((Number) r.get("total")).longValue();
+        long same = r.get("same") == null ? 0 : ((Number) r.get("same")).longValue();
+        if (total > 0 && same == 0) notifier.record(memberId, "NEW_DEVICE_LOGIN", null, null, "접속 IP " + ipMasked, "CUSTOMER:" + memberId);
     }
 
     /** 가입 직후 바로 로그인 (상태 유지 안 함) */

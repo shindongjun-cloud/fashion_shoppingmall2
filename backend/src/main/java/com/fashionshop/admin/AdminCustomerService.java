@@ -23,7 +23,7 @@ import com.fashionshop.customer.CustomerAccountService;
 @Service
 public class AdminCustomerService {
 
-    public static final Set<String> CUSTOMER_ROLES = Set.of("SUPER", "CS");
+    public static final String CUSTOMER_ROLES = com.fashionshop.admin.AdminPermissions.CUSTOMER_VIEW;
     public static final int PAGE_SIZE = 20;
 
     private final JdbcClient jdbc;
@@ -197,7 +197,7 @@ public class AdminCustomerService {
     }
 
     private void requireRole(ActiveAdmin admin) {
-        if (!CUSTOMER_ROLES.contains(admin.roleCode())) throw new BusinessRuleException("고객 정보는 최고 관리자·고객센터 역할만 볼 수 있어요");
+        if (!admin.can(CUSTOMER_ROLES)) throw new BusinessRuleException("고객 정보는 최고 관리자·고객센터 역할만 볼 수 있어요");
     }
 
     private String dec(Object v) {

@@ -26,7 +26,7 @@ import com.fashionshop.order.OrderService;
 @Service
 public class AdminPromotionService {
 
-    static final Set<String> EDIT = Set.of("SUPER", "MARKETING");
+    static final String EDIT = com.fashionshop.admin.AdminPermissions.PROMOTION_EDIT;
     static final int APPROVAL_RATE = 50;   // 이 할인율을 넘으면 승인 필요 (축소 설계 설정값, ck_promotion_approve)
 
     private final JdbcClient jdbc;
@@ -289,6 +289,13 @@ public class AdminPromotionService {
                 }
                 if (approve && ("ADMIN:" + admin.adminId()).equals(r.get("created_by"))) {
                     throw new BusinessRuleException("행사를 만든 관리자는 스스로 승인할 수 없어요 (BN-08)");
+                }
+                if (approve && !admin.can(com.fashionshop.admin.AdminPermissions.PROMOTION_APPROVE)) {
+                    throw new BusinessRuleException("행사 승인 권한이 있는 관리자만 승인할 수 있어요 (AD-68)");
+                }
+                if (approve && "DISCOUNT_TYPE.RATE".equals(type) && value > admin.limit(com.fashionshop.admin.AdminPermissions.PROMOTION_APPROVE).intValue()) {
+                    throw new BusinessRuleException("할인율 " + value + "%는 내 역할의 승인 한도("
+                            + admin.limit(com.fashionshop.admin.AdminPermissions.PROMOTION_APPROVE).intValue() + "%)를 넘어요 (AD-68)");
                 }
                 readyToConfirm(r, id, end, now);
                 lockProducts(jdbc.sql("SELECT product_id FROM promotion_product WHERE promotion_id = ? AND status = 'PROMOTION_PRODUCT_STATUS.APPLIED'")

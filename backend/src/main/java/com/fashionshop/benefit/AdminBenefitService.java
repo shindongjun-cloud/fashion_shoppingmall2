@@ -26,11 +26,10 @@ import com.fashionshop.common.error.BusinessRuleException;
 @Service
 public class AdminBenefitService {
 
-    static final Set<String> COUPON_EDIT = Set.of("SUPER", "MARKETING");
-    static final Set<String> COUPON_ISSUE = Set.of("SUPER", "MARKETING", "CS");
-    static final Set<String> POINT_EDIT = Set.of("SUPER", "CS");
-    static final Set<String> VIEW = Set.of("SUPER", "MARKETING", "CS", "FINANCE");
-    static final long GRANT_LIMIT = 50_000;    // 관리자 1회 지급 한도 (2026-12-06 사용자 결정 50,000P)
+    static final String COUPON_EDIT = com.fashionshop.admin.AdminPermissions.COUPON_EDIT;
+    static final String COUPON_ISSUE = com.fashionshop.admin.AdminPermissions.COUPON_ISSUE;
+    static final String POINT_EDIT = com.fashionshop.admin.AdminPermissions.POINT_GRANT;
+    static final String VIEW = com.fashionshop.admin.AdminPermissions.BENEFIT_VIEW;
 
     private final JdbcClient jdbc;
     private final DbSession session;
@@ -397,7 +396,8 @@ public class AdminBenefitService {
     @Transactional
     public void grant(ActiveAdmin admin, long memberId, long amount, String type, String reason) {
         require(admin, POINT_EDIT);
-        if (amount < 1 || amount > GRANT_LIMIT) throw new BusinessRuleException(String.format("지급은 1~%,dP예요", GRANT_LIMIT));
+        long limit = admin.limit(POINT_EDIT).longValue();   // 1회 지급 한도 = 역할 권한의 한도 값 (처음 50,000P, 2026-12-06 사용자 결정, AD-68)
+        if (amount < 1 || amount > limit) throw new BusinessRuleException(String.format("지급은 1~%,dP예요 (내 역할의 1회 지급 한도)", limit));
         if (!Set.of("ADMIN", "COMPENSATION", "EVENT").contains(type)) throw new BusinessRuleException("지급 구분을 골라 주세요");
         String why = reason == null ? "" : reason.strip();
         if (why.isEmpty()) throw new BusinessRuleException("지급 사유를 적어 주세요");
@@ -460,11 +460,11 @@ public class AdminBenefitService {
         return by.startsWith("CUSTOMER") ? "고객" : "시스템";
     }
 
-    static void require(ActiveAdmin admin, Set<String> roles) {
-        if (admin == null || !roles.contains(admin.roleCode())) {
-            throw new BusinessRuleException(roles == VIEW ? "혜택 관리는 최고 관리자·마케팅·고객센터·재무 역할만 볼 수 있어요"
-                    : roles == POINT_EDIT ? "적립금 지급·차감은 최고 관리자·고객센터 역할만 할 수 있어요"
-                    : roles == COUPON_EDIT ? "쿠폰 정책은 최고 관리자·마케팅 역할만 바꿀 수 있어요" : "쿠폰 발급은 최고 관리자·마케팅·고객센터 역할만 할 수 있어요");
+    static void require(ActiveAdmin admin, String roles) {
+        if (admin == null || !admin.can(roles)) {
+            throw new BusinessRuleException(VIEW.equals(roles) ? "혜택 관리는 최고 관리자·마케팅·고객센터·재무 역할만 볼 수 있어요"
+                    : POINT_EDIT.equals(roles) ? "적립금 지급·차감은 최고 관리자·고객센터 역할만 할 수 있어요"
+                    : COUPON_EDIT.equals(roles) ? "쿠폰 정책은 최고 관리자·마케팅 역할만 바꿀 수 있어요" : "쿠폰 발급은 최고 관리자·마케팅·고객센터 역할만 할 수 있어요");
         }
     }
 

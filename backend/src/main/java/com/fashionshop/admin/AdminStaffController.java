@@ -17,9 +17,36 @@ import com.fashionshop.admin.AdminSessionService.ActiveAdmin;
 public class AdminStaffController {
 
     private final AdminStaffService staff;
+    private final AdminRoleService roles;
 
-    public AdminStaffController(AdminStaffService staff) {
+    public AdminStaffController(AdminStaffService staff, AdminRoleService roles) {
         this.staff = staff;
+        this.roles = roles;
+    }
+
+    public record GrantRequest(boolean granted, java.math.BigDecimal limit, String reason, String otp) {
+    }
+
+    public record RoleStatusRequest(boolean active, String reason, String otp) {
+    }
+
+    /** 역할 권한 표 (최고 관리자만) */
+    @GetMapping("/api/admin/roles")
+    public AdminRoleService.Matrix roles(@AuthenticationPrincipal ActiveAdmin admin) {
+        return roles.matrix(admin);
+    }
+
+    @PostMapping("/api/admin/roles/{roleCode}/permissions/{permissionCode}")
+    public ResponseEntity<Void> grant(@AuthenticationPrincipal ActiveAdmin admin, @PathVariable String roleCode, @PathVariable String permissionCode,
+                                      @RequestBody GrantRequest r) {
+        roles.change(admin, roleCode, permissionCode, r.granted(), r.limit(), r.reason(), r.otp());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/api/admin/roles/{roleCode}/status")
+    public ResponseEntity<Void> roleStatus(@AuthenticationPrincipal ActiveAdmin admin, @PathVariable String roleCode, @RequestBody RoleStatusRequest r) {
+        roles.setActive(admin, roleCode, r.active(), r.reason(), r.otp());
+        return ResponseEntity.noContent().build();
     }
 
     public record ActionRequest(String reason, String otp) {

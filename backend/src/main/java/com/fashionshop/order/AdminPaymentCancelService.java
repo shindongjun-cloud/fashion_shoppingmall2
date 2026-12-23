@@ -41,7 +41,7 @@ public class AdminPaymentCancelService {
 
     static final Logger log = LoggerFactory.getLogger(AdminPaymentCancelService.class);
     /** 돈을 돌려주는 일: 최고 관리자·고객센터 */
-    public static final Set<String> CANCEL_ROLES = Set.of("SUPER", "CS");
+    public static final String CANCEL_ROLES = com.fashionshop.admin.AdminPermissions.PAYMENT_CANCEL;
     public static final Set<String> REASONS = Set.of("CUSTOMER_CANCEL", "SELLER_CANCEL");
 
     private final JdbcClient jdbc;
@@ -128,6 +128,13 @@ public class AdminPaymentCancelService {
      */
     RefundExecutor.Prepared cancelItems(long orderId, List<Integer> seqs, String reasonCode, String detail, String reasonText, String actorType,
                                         long actorId, String by, String requesterType, String channel, String cancelReasonType) {
+        return cancelItems(orderId, seqs, reasonCode, detail, reasonText, actorType, actorId, by, requesterType, channel, cancelReasonType,
+                "CLAIM_TYPE.PAID_CANCEL");
+    }
+
+    /** claimType: 결제 후 취소(PAID_CANCEL) 또는 판매 후 품절(SOLD_OUT, 신청자·채널 = 시스템) */
+    RefundExecutor.Prepared cancelItems(long orderId, List<Integer> seqs, String reasonCode, String detail, String reasonText, String actorType,
+                                        long actorId, String by, String requesterType, String channel, String cancelReasonType, String claimType) {
         List<Map<String, Object>> items = jdbc.sql("SELECT order_item_seq, status, payment_amount FROM order_item WHERE order_id = ? ORDER BY order_item_seq")
                 .param(orderId).query().listOfRows();
         List<Map<String, Object>> picked = items.stream().filter(i -> seqs.contains(((Number) i.get("order_item_seq")).intValue())).toList();
@@ -153,8 +160,8 @@ public class AdminPaymentCancelService {
         String claimNo = refunds.insertNumbered("C", no -> jdbc.sql("""
                 INSERT INTO claim (claim_no, order_id, claim_type, requester_type, requester_id, channel_type, request_detail, quoted_refund_amount,
                                    requested_at, created_by, updated_by)
-                VALUES (?, ?, 'CLAIM_TYPE.PAID_CANCEL', ?, ?, ?, ?, ?, NOW(3), ?, ?)""")
-                .params(no, orderId, requesterType, actorId, channel, detail, total, by, by).update());
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(3), ?, ?)""")
+                .params(no, orderId, claimType, requesterType, actorId, channel, detail, total, by, by).update());
         long claimId = jdbc.sql("SELECT claim_id FROM claim WHERE claim_no = ?").param(claimNo).query(Long.class).single();
         // 클레임 상품: 물건마다, 결제 후 취소는 자동 승인(RF-34, 판정자 = 시스템 계정)
         for (var i : picked) {
@@ -260,6 +267,7 @@ public class AdminPaymentCancelService {
             case "DONE" -> p.full() ? "결제를 전액 취소했어요. 카드사에 따라 환불 반영까지 며칠 걸릴 수 있어요"
                     : "결제를 " + p.amount() + "원 부분 취소했어요. 카드사에 따라 환불 반영까지 며칠 걸릴 수 있어요";
             case "FAILED" -> "토스가 취소를 거절했어요: " + r.tossMessage() + ". 결제 확인 화면에서 다시 시도할 수 있어요";
+            case "ACCOUNT_WAIT" -> "토스로 바로 취소할 수 없는 결제라 직접 송금으로 환불해요. 고객에게 계좌를 요청했어요(결제 확인 화면 > 직접 송금)";
             default -> "토스 응답이 없어 결과를 모르는 상태예요. 결제 확인 화면에서 다시 확인해 주세요";
         };
         return new CancelResult(p.orderNo(), p.claimNo(), p.refundNo(), p.amount(), r.result(), message);
@@ -276,7 +284,7 @@ public class AdminPaymentCancelService {
     }
 
     public record PendingCancel(String orderNo, int cancelSeq, long paymentId, String status, long amount, String reason, String failCode,
-                                String failMessage, int retryCount, LocalDateTime requestedAt, String refundNo) {
+                                String failMessage, int retryCount, LocalDateTime requestedAt, String refundNo, String refundStatus) {
     }
 
     public record PaymentIssues(List<PendingPayment> payments, List<PendingCancel> cancels) {
@@ -294,14 +302,16 @@ public class AdminPaymentCancelService {
                 .list();
         List<PendingCancel> cancels = jdbc.sql("""
                 SELECT o.order_no, c.cancel_seq, c.payment_id, c.status, c.cancel_amount, c.cancel_reason, c.fail_code, c.fail_message,
-                       c.cancel_retry_count, c.created_at, r.refund_no
+                       c.cancel_retry_count, c.created_at, r.refund_no, r.status
                   FROM payment_cancel c JOIN payment p ON p.payment_id = c.payment_id JOIN orders o ON o.order_id = p.order_id
                   LEFT JOIN refund r ON r.refund_id = c.refund_id
                  WHERE c.status IN ('CANCEL_STATUS.UNKNOWN', 'CANCEL_STATUS.FAILED', 'CANCEL_STATUS.REQUESTED')
                    AND NOT EXISTS (SELECT 1 FROM payment_cancel c2 WHERE c2.payment_id = c.payment_id AND c2.cancel_seq > c.cancel_seq)
+                   AND (r.refund_id IS NULL OR (r.status <> 'REFUND_STATUS.CANCELED' AND r.account_requested_at IS NULL))   -- 직접 송금으로 바꾼 환불은 계좌 송금 처리에서
                  ORDER BY c.created_at LIMIT 200""")
                 .query((rs, i) -> new PendingCancel(rs.getString(1), rs.getInt(2), rs.getLong(3), AdminOrderService.code(rs.getString(4)),
-                        rs.getLong(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getInt(9), ts(rs.getTimestamp(10)), rs.getString(11)))
+                        rs.getLong(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getInt(9), ts(rs.getTimestamp(10)), rs.getString(11),
+                        rs.getString(12) == null ? null : AdminOrderService.code(rs.getString(12))))
                 .list();
         return new PaymentIssues(payments, cancels);
     }
@@ -319,7 +329,7 @@ public class AdminPaymentCancelService {
                 session.set(DbSession.ADMIN_ID, admin.adminId());
                 Map<String, Object> c = jdbc.sql("""
                         SELECT c.status, c.cancel_idempotency_key, c.cancel_retry_count, c.cancel_amount, c.cancel_reason, c.refund_id, c.requested_by_type, p.pg_payment_key,
-                               o.order_id, o.order_no, r.refund_no, (SELECT cl.claim_no FROM refund_item ri JOIN claim cl ON cl.claim_id = ri.claim_id
+                               o.order_id, o.order_no, r.refund_no, r.status AS refund_status, r.account_requested_at, (SELECT cl.claim_no FROM refund_item ri JOIN claim cl ON cl.claim_id = ri.claim_id
                                                                      WHERE ri.refund_id = c.refund_id LIMIT 1) AS claim_no
                           FROM payment_cancel c JOIN payment p ON p.payment_id = c.payment_id JOIN orders o ON o.order_id = p.order_id
                           LEFT JOIN refund r ON r.refund_id = c.refund_id
@@ -328,6 +338,7 @@ public class AdminPaymentCancelService {
                 String status = (String) c.get("status");
                 String key = (String) c.get("cancel_idempotency_key");
                 if ("CANCEL_STATUS.DONE".equals(status)) throw new BusinessRuleException("이미 취소 완료됐어요");
+                if ("REFUND_STATUS.CANCELED".equals(c.get("refund_status")) || c.get("account_requested_at") != null) throw new BusinessRuleException("직접 송금으로 바꾼 환불이에요. 환불 관리 > 계좌 송금 처리에서 진행해요");
                 int seq = cancelSeq;
                 if ("CANCEL_STATUS.FAILED".equals(status)) {
                     // 실패는 끝 상태라(T8) 같은 환불로 새 결제 취소 요청을 만들어요. 새 멱등키 -r1~-r3

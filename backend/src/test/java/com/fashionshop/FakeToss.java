@@ -38,6 +38,8 @@ public class FakeToss implements TossGateway {
     public final AtomicInteger confirmCalls = new AtomicInteger();
     public final AtomicInteger queryCalls = new AtomicInteger();
     public final AtomicInteger cancelCalls = new AtomicInteger();
+    /** 다음 조회 몇 번을 "응답 없음"으로 (웹훅 재시도 시험) */
+    public final AtomicInteger queryNoResponse = new AtomicInteger();
     final Map<String, Result> byIdempotencyKey = new HashMap<>();
     final Map<String, JsonNode> done = new HashMap<>();   // paymentKey → 승인된 결제
     final JsonMapper json = JsonMapper.builder().build();
@@ -48,6 +50,24 @@ public class FakeToss implements TossGateway {
         confirmCalls.set(0);
         queryCalls.set(0);
         cancelCalls.set(0);
+        queryNoResponse.set(0);
+    }
+
+    /** 토스 쪽 상태를 직접 바꿔요 (예: 토스 콘솔에서 따로 취소됨 → 대사가 찾아야 함) */
+    public synchronized void setStatus(String paymentKey, String status, long balance) {
+        var n = (tools.jackson.databind.node.ObjectNode) done.get(paymentKey);
+        n.put("status", status);
+        n.put("balanceAmount", balance);
+    }
+
+    /** 취소가 되면 조회 결과(상태·잔액)도 진짜 토스처럼 바뀌어요 */
+    private void applyCancel(String paymentKey, Long amount) {
+        var n = (tools.jackson.databind.node.ObjectNode) done.get(paymentKey);
+        if (n == null) return;
+        long balance = n.hasNonNull("balanceAmount") ? n.get("balanceAmount").asLong() : n.get("totalAmount").asLong();
+        long left = amount == null ? 0 : Math.max(0, balance - amount);
+        n.put("balanceAmount", left);
+        n.put("status", left == 0 ? "CANCELED" : "PARTIAL_CANCELED");
     }
 
     @Override
@@ -79,6 +99,10 @@ public class FakeToss implements TossGateway {
     @Override
     public synchronized Result query(Long paymentId, String paymentKey) {
         queryCalls.incrementAndGet();
+        if (queryNoResponse.get() > 0) {
+            queryNoResponse.decrementAndGet();
+            return new Result(Outcome.NO_RESPONSE, 0, null, null, "응답 시간 초과");
+        }
         if (done.containsKey(paymentKey)) return new Result(Outcome.OK, 200, done.get(paymentKey), null, null);
         // 인증은 끝났지만 승인 전인 결제는 토스가 IN_PROGRESS로 답해요
         return new Result(Outcome.OK, 200, json.readTree("{\"status\":\"IN_PROGRESS\",\"paymentKey\":\"" + paymentKey + "\"}"), null, null);
@@ -93,11 +117,15 @@ public class FakeToss implements TossGateway {
         return switch (next) {
             case REJECT -> save(idempotencyKey, fail(400, "NOT_CANCELABLE_PAYMENT", "취소할 수 없는 결제예요"));
             case NO_RESPONSE_APPLIED -> {
+                applyCancel(paymentKey, amount);
                 byIdempotencyKey.put(idempotencyKey, new Result(Outcome.OK, 200, body, null, null));
                 yield new Result(Outcome.NO_RESPONSE, 0, null, null, "응답 시간 초과");
             }
             case NO_RESPONSE_NOT_APPLIED -> new Result(Outcome.NO_RESPONSE, 0, null, null, "응답 시간 초과");
-            default -> save(idempotencyKey, new Result(Outcome.OK, 200, body, null, null));
+            default -> {
+                applyCancel(paymentKey, amount);
+                yield save(idempotencyKey, new Result(Outcome.OK, 200, body, null, null));
+            }
         };
     }
 

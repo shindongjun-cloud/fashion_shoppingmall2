@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { Link, useOutletContext, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import {
@@ -19,8 +20,8 @@ const STATUS_CLASS: Record<PoStatus, string> = {
 // 발주 관리: 거래처에 보낸 발주서 → 확정 → 들어온 만큼 입고(정상·불량) → 부분 입고·입고 완료(자동). 잔량을 안 받으면 마감, 하나도 안 왔으면 취소
 export default function AdminPurchaseOrdersPage() {
   const { me } = useOutletContext<AdminCtx>()
-  const canOrder = !!me && PURCHASE_ORDER_ROLES.includes(me.roleCode)
-  const canReceive = !!me && PURCHASE_RECEIVE_ROLES.includes(me.roleCode)
+  const canOrder = can(me, PURCHASE_ORDER_ROLES)
+  const canReceive = can(me, PURCHASE_RECEIVE_ROLES)
   const [params, setParams] = useSearchParams()
   const status = params.get('status') ?? 'ALL'
   const [from, setFrom] = useState(params.get('from') ?? monthsAgo(3))

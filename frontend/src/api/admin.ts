@@ -10,7 +10,11 @@ export type AdminMe = {
   superAdmin: boolean
   setup: boolean       // true = 첫 설정(비밀번호 변경·OTP·서약) 전
   allowedIp: boolean   // 허용 IP에서 로그인했나 (아니면 개인정보 열람 불가)
+  permissions: string[]  // 내 역할이 지금 가진 권한 코드 (DB 역할 권한, AD-39). 화면 버튼·메뉴는 이것으로 보여요
 }
+
+/** 이 권한이 있나 (서버도 같은 권한으로 다시 막아요) */
+export const can = (me: AdminMe | null | undefined, permission: string) => !!me && (me.permissions ?? []).includes(permission)
 
 export type SetupInfo = { email: string; otpSecret: string; otpauthUri: string; pledgeTitle: string; pledgeContent: string }
 

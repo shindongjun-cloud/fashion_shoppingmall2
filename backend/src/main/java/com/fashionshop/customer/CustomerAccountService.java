@@ -78,10 +78,12 @@ public class CustomerAccountService {
     private final PasswordEncoder passwordEncoder;
     private final com.fashionshop.benefit.BenefitService benefits;
     private final com.fashionshop.review.ReviewService reviews;
+    private final MemberNotifier memberNotifier;
     private final SecureRandom random = new SecureRandom();
 
     public CustomerAccountService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder, com.fashionshop.benefit.BenefitService benefits,
-                                  com.fashionshop.review.ReviewService reviews) {
+                                  com.fashionshop.review.ReviewService reviews, MemberNotifier memberNotifier) {
+        this.memberNotifier = memberNotifier;
         this.benefits = benefits;
         this.reviews = reviews;
         this.jdbc = jdbc;
@@ -500,6 +502,8 @@ public class CustomerAccountService {
         reviews.onWithdraw(memberId, by);
         benefits.voidOnWithdraw(memberId, by);
         jdbc.sql("DELETE FROM cart_item WHERE member_id = ?").param(memberId).update();
+        // ④-2 탈퇴 완료 알림: 개인정보를 지우기 전에 바로 보내요(설계 10 표 8 "탈퇴 완료는 개인정보 파기 전")
+        memberNotifier.recordAndSendNow(memberId, "WITHDRAW_DONE", null, by);
         // ⑤ 개인정보 파기 (모든 암호문·검색값·표시값을 비워요, C-15)
         jdbc.sql("""
                 UPDATE customer_privacy SET name_encrypted = NULL, name_masked = NULL, birth_date_encrypted = NULL, birth_month_day = NULL,

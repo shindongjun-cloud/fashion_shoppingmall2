@@ -1,5 +1,5 @@
 // AI 에이전트 요청 기록 탭 + 상품 구조화 데이터 점검. 사용: node agent-log-check.mjs <출력폴더> <포트>
-// - 요청 기록: 기간 3개 캡처, API 숫자 저장, 첫 방문 타임라인, 에이전트 고르기, 휴대폰 화면
+// - 요청 기록: 기간 3개 캡처, API 숫자 저장, 방문 결과 카드, 첫 방문 타임라인, 에이전트 고르기, 휴대폰 화면
 // - 상품 상세: JSON-LD(<script type="application/ld+json">)를 읽어서 이름·가격·옵션 수·별점이 화면과 같은지
 import { adminLogin, base, launch } from './lib.mjs';
 import fs from 'node:fs';
@@ -20,11 +20,17 @@ for (const [days, tab] of [[1, '오늘'], [7, '최근 7일'], [30, '최근 30일
   const r = await p.request.get(base(port) + '/api/admin/agents/activity?days=' + days);
   result.timings[days] = Date.now() - t0;
   const j = await r.json();
-  result['d' + days] = { summary: j.summary, demoRows: j.demoRows, visits: j.visits.length, products: j.products.length, top: j.products[0], actions: j.actions };
+  result['d' + days] = { summary: j.summary, demoRows: j.demoRows, visits: j.visits.length, products: j.products.length, top: j.products[0], actions: j.actions, outcomes: j.outcomes, leftSearches: j.leftSearches,
+    visitTags: j.visits.slice(0, 5).map((v) => `${v.entry}/${v.outcome}`) };
   await p.click(`.agent-stats .seg button:has-text("${tab}")`); await p.waitForTimeout(1200);
   await p.screenshot({ fullPage: true, path: `${out}/log-${days}.png` });
 }
 result.kpis = await p.locator('.kpi').allInnerTexts();
+// 방문 결과 카드 (화면 글자와 캡처)
+const oc = p.locator('.todo-card:has(h2:has-text("방문 결과"))');
+result.outcomeCard = (await oc.innerText()).slice(0, 900);
+await oc.scrollIntoViewIfNeeded();
+await p.screenshot({ path: `${out}/outcome.png`, clip: await p.locator('.agent-grid').first().boundingBox() });
 result.firstVisit = (await p.locator('details.visit').first().innerText()).slice(0, 900);
 const first = p.locator('details.visit').first();
 await first.scrollIntoViewIfNeeded();

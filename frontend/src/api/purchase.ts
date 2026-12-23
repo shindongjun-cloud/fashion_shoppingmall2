@@ -35,9 +35,9 @@ export const PO_STATUS: Record<PoStatus, string> = {
 }
 export const PO_ITEM_STATUS: Record<PoItem['status'], string> = { WAITING: '입고 대기', PARTIAL_RECEIVED: '부분 입고', RECEIVED: '입고 완료', CLOSED: '마감' }
 /** 백엔드 PurchaseOrderService·PartnerService 역할과 같게 */
-export const PURCHASE_VIEW_ROLES = ['SUPER', 'WAREHOUSE', 'PRODUCT_MD', 'CS', 'FINANCE']
-export const PURCHASE_ORDER_ROLES = ['SUPER', 'PRODUCT_MD']
-export const PURCHASE_RECEIVE_ROLES = ['SUPER', 'WAREHOUSE']
+export const PURCHASE_VIEW_ROLES = 'partner.view'   // 권한 코드 (DB 역할 권한)
+export const PURCHASE_ORDER_ROLES = 'purchase.order'   // 권한 코드 (DB 역할 권한)
+export const PURCHASE_RECEIVE_ROLES = 'purchase.receive'   // 권한 코드 (DB 역할 권한)
 
 const enc = encodeURIComponent
 export const fetchPartners = () => getJson<PartnerRow[]>('/api/admin/partners')

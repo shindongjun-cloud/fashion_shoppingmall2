@@ -53,6 +53,7 @@ export default function ShopFooter({ categories }: { categories: CategoryNode[] 
         <Link to="/policy/terms">이용약관</Link>
         <Link to="/policy/privacy" className="strong">개인정보처리방침</Link>
         <Link to="/policy/guide">이용안내</Link>
+        <Link to="/policy/reviews">리뷰 운영 정책</Link>
       </nav>
     </>
   )

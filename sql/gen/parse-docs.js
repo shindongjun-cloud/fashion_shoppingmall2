@@ -7,6 +7,10 @@ const DOC_DIR = path.join(__dirname, '..', '..', 'docs', 'design', 'reduced');
 const FILES = ['00-common-code', '01-customer', '02-product', '03-order', '04-payment', '05-delivery',
   '06-inventory', '07-benefit', '08-refund', '09-agent', '10-admin', '11-review'];
 
+// 설계 확정(94개) 뒤에 추가한 테이블은 자기 Flyway 파일(V16 이후)로 이미 만들어져 있어요.
+// 여기서 읽으면 V1~V15(이미 적용됨)가 바뀌어서 서버가 안 켜지니까 건너뛰어요 (2026-12-23 설계 개정)
+const LATER_MIGRATION = { PhoneVerification: 'V35', AgentRequestLog: 'V39' };
+
 const snake = s => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2').toLowerCase();
 
 const out = [];
@@ -15,6 +19,7 @@ for (const f of FILES) {
   let cur = null;
   for (const line of lines) {
     const h = line.match(/^#{3,4}\s+\d+\.\s+(.+?)\s+\(([A-Za-z]+)\)\s+·\s+(\d+)칸/);
+    if (h && LATER_MIGRATION[h[2]]) { cur = null; continue; }
     if (h) {
       cur = { domain: f, logical: h[1].replace(/[🆕✏️]/gu, '').trim(), entity: h[2], table: snake(h[2]), declared: +h[3], columns: [] };
       out.push(cur);

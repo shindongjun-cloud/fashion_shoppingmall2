@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { useOutletContext, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import type { Page } from '../api/admin'
-import { CANCEL_ROLES } from '../api/adminOrder'
 import { REFUND_STATUS_LABEL } from '../api/order'
 import {
   CLAIM_ITEM_STATUS, PICKUP_STATUS, STAGES, fetchReturnCounts, fetchReturns, type ReturnRow, type ReturnStage,
@@ -10,6 +10,7 @@ import {
 import { Pager, SearchPanel } from './orderUi'
 import { shortDt, useOrderQuery, won, type KeywordOption } from './orderQuery'
 import ReturnDetailPanel from './ReturnDetailPanel'
+import UnrequestedReturnsPanel from './UnrequestedReturnsPanel'
 import type { AdminCtx } from './useAdmin'
 
 const KEYWORDS: KeywordOption[] = [
@@ -28,7 +29,7 @@ export default function AdminReturnsPage({ action }: { action: 'RETURN' | 'EXCHA
   const [open, setOpen] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const queryKey = JSON.stringify(query)
-  const canJudge = !!me && CANCEL_ROLES.includes(me.roleCode)
+  const canJudge = can(me, 'claim.judge')   // 서버 AdminReturnService.JUDGE_ROLES
   const label = action === 'RETURN' ? '반품' : '교환'
 
   useEffect(() => {
@@ -67,6 +68,7 @@ export default function AdminReturnsPage({ action }: { action: 'RETURN' | 'EXCHA
           </button>
         ))}
       </div>
+      {action === 'RETURN' && <UnrequestedReturnsPanel canHandle={can(me, 'claim.handle')} onLinked={() => setReloadKey((k) => k + 1)} />}
       <SearchPanel query={query} onSearch={setQuery} dateLabel="신청일" keywordOptions={KEYWORDS} />
       {error && <div className="form-error">{error.map((p) => <p key={p}>{p}</p>)}</div>}
       <div className="admin-table-wrap">

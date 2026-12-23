@@ -36,6 +36,7 @@ import com.fashionshop.benefit.AdminPromotionService.ActionRequest;
 import com.fashionshop.benefit.AdminPromotionService.ProductsRequest;
 import com.fashionshop.benefit.AdminPromotionService.PromotionForm;
 import com.fashionshop.benefit.BenefitJobs;
+import com.fashionshop.benefit.BenefitService;
 import com.fashionshop.benefit.BenefitService.CouponOption;
 import com.fashionshop.cart.CartService;
 import com.fashionshop.common.SeedGate;
@@ -449,7 +450,9 @@ public class DemoHistorySeeder {
         long discount = coupon == null ? 0 : coupon.discount();
         long point = 0;
         if (c.benefits().pointMax() >= 1000 && r.nextDouble() < 0.35) {
-            point = Math.min(c.benefits().pointMax(), c.itemsTotal() - discount - 1000) / 100 * 100;
+            // 쿠폰을 뺀 금액의 비율 상한(V43)도 넘지 않게
+            long cap = BenefitService.pointCap(c.itemsTotal() - discount, c.benefits().pointRate());
+            point = Math.min(Math.min(c.benefits().pointMax(), cap), c.itemsTotal() - discount - 1000) / 100 * 100;
             if (point < 100) point = 0;
         }
         long amount = c.itemsTotal() - discount - point + addr.shipping().total();

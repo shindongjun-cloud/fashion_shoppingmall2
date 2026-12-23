@@ -17,6 +17,7 @@ function PolicyNav() {
       <NavLink to="/policy/terms">이용약관</NavLink>
       <NavLink to="/policy/privacy">개인정보처리방침</NavLink>
       <NavLink to="/policy/guide">이용안내</NavLink>
+      <NavLink to="/policy/reviews">리뷰 운영 정책</NavLink>
     </nav>
   )
 }
@@ -109,6 +110,54 @@ export function GuidePage() {
         <p>{info?.mainPhone ?? '-'} · {CS_HOURS.weekday} ({CS_HOURS.lunch}) · {CS_HOURS.off} · {info?.mainEmail ?? ''}</p>
       </div>
       <p className="policy-demo">포트폴리오용 데모 안내예요. 실제 운영 전 검증이 필요해요.</p>
+    </section>
+  )
+}
+
+/**
+ * 리뷰 운영 정책 (RV-20): 작성 권한·게시 기간·숨김 기준·이의 제기. 화면 문구는 실제 동작(ReviewService·AdminReviewService)과 같게 써요.
+ * 관리자는 여기 적은 기준으로만 숨겨요(불리한 리뷰를 골라 지우지 않음). 법률 문구는 검증 필요
+ */
+export function ReviewPolicyPage() {
+  const info = useShopInfo()
+  useEffect(() => { document.title = '리뷰 운영 정책 — SLOW ARCHIVE' }, [])
+  return (
+    <section className="policy">
+      <p className="policy-eyebrow">REVIEW POLICY</p>
+      <h1>리뷰 운영 정책</h1>
+      <PolicyNav />
+      <div className="policy-body">
+        <h2>누가 쓸 수 있나요</h2>
+        <ul>
+          <li>회원으로 주문하고 <b>배송 완료 · 구매 확정 · 교환 완료</b>된 상품만 써요. 비회원 주문은 리뷰를 쓸 수 없어요.</li>
+          <li>한 주문의 같은 상품에는 리뷰를 <b>하나</b>만 써요. 교환·반품이 진행 중이면 끝난 뒤에 써요.</li>
+          <li>별점(1~5)과 10자 이상의 글, 사진은 5장까지 올릴 수 있어요. 쓴 뒤에도 고칠 수 있고, 고친 리뷰에는 "수정됨"이 표시돼요.</li>
+          <li>AI 에이전트(쇼핑 도우미)는 리뷰를 쓸 수 없어요. 실제로 산 회원만 써요.</li>
+        </ul>
+        <h2>언제 게시되고, 얼마나 보이나요</h2>
+        <ul>
+          <li>쓰면 <b>바로 게시</b>돼요. 미리 검사해서 골라 올리지 않아요.</li>
+          <li>작성자가 지우거나 탈퇴하기 전까지, 아래 숨김 기준에 해당하지 않으면 <b>기간 제한 없이</b> 보여요.</li>
+          <li>상품 화면의 기본 순서는 <b>최신순</b>이고, 별점 높은순·낮은순·사진 리뷰만 보기를 고를 수 있어요. 평균 별점과 리뷰 수는 게시된 리뷰 <b>전부</b>로 계산해요.</li>
+        </ul>
+        <h2>적립금 (경제적 대가 표시)</h2>
+        <p>리뷰를 쓰면 글 리뷰 100P, 사진 리뷰 500P를 드려요(구매 확정과 게시가 모두 된 뒤 확정). 별점이나 내용과 관계없이 같은 금액이에요.
+          따라서 이 쇼핑몰의 리뷰는 <b>적립금을 받고 쓴 리뷰</b>예요. 숨김 기준에 해당해 숨겨지면 적립금이 취소되거나 회수될 수 있어요(개인정보 노출로 숨긴 경우는 유지).</p>
+        <h2>숨기는 기준 (이 기준으로만 숨겨요)</h2>
+        <table className="policy-table"><tbody>
+          <tr><th>욕설 · 비방</th><td>욕설, 특정인을 비하하거나 모욕하는 내용</td></tr>
+          <tr><th>광고 · 홍보</th><td>다른 상품·사이트 홍보, 링크, 상품과 관계없는 내용</td></tr>
+          <tr><th>개인정보 노출</th><td>이름·전화번호·주소·주문번호 등이 글이나 사진에 보이는 경우 (작성자 보호를 위해 숨겨요)</td></tr>
+          <tr><th>반품 완료</th><td>리뷰를 쓴 상품을 모두 반품한 경우 자동으로 숨겨요</td></tr>
+        </tbody></table>
+        <p><b>별점이 낮거나 불만을 적었다는 이유만으로는 숨기거나 지우지 않아요.</b> 판매자는 리뷰에 답변을 달 수 있지만 리뷰 내용을 고치지 않아요.
+          숨김은 처리한 관리자와 사유가 기록으로 남아요.</p>
+        <h2>이의 제기</h2>
+        <p>내 리뷰가 숨겨졌는데 기준에 맞지 않는다고 생각되면 고객센터로 알려 주세요. 담당자가 그 주문의 기록에 남기고 다시 확인해서,
+          기준에 해당하지 않으면 숨김을 풀어요. (숨김을 풀어도 이미 회수된 적립금은 다시 드리지 않아요.)</p>
+        <p>{info?.mainPhone ?? '-'} · {CS_HOURS.weekday} ({CS_HOURS.lunch}) · {CS_HOURS.off} · {info?.mainEmail ?? ''}</p>
+      </div>
+      <p className="policy-demo">포트폴리오용 데모 안내예요. 리뷰 공개·경제적 대가 표시 문구는 실제 운영 전 법률 검토가 필요해요(검증 필요).</p>
     </section>
   )
 }

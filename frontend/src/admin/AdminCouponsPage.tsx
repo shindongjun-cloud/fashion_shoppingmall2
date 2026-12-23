@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { useOutletContext } from 'react-router'
 import { ApiError } from '../api/auth'
 import {
@@ -18,8 +19,8 @@ const errText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.pro
 // 쿠폰 관리 (카페24 "쿠폰 만들기·쿠폰 관리" 참고): 정책 목록 → 줄을 누르면 발급 내역·직접 발급. 발급을 시작하면 조건은 못 고쳐요
 export default function AdminCouponsPage() {
   const { me } = useOutletContext<AdminCtx>()
-  const canEdit = !!me && COUPON_EDIT_ROLES.includes(me.roleCode)
-  const canIssue = !!me && COUPON_ISSUE_ROLES.includes(me.roleCode)
+  const canEdit = can(me, COUPON_EDIT_ROLES)
+  const canIssue = can(me, COUPON_ISSUE_ROLES)
   const [rows, setRows] = useState<PolicyRow[]>([])
   const [open, setOpen] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)

@@ -36,7 +36,7 @@ export const ADJUST_TYPES = [
 ]
 export const ADJUST_LABEL: Record<string, string> = Object.fromEntries(ADJUST_TYPES.map((t) => [t.value, t.label.split(' (')[0]]))
 export const ADJUST_STATUS: Record<string, string> = { DRAFT: '작성', PENDING_APPROVAL: '승인 대기', DONE: '반영', CANCELED: '취소' }
-export const INVENTORY_EDIT_ROLES = ['SUPER', 'WAREHOUSE']
+export const INVENTORY_EDIT_ROLES = 'inventory.edit'   // 권한 코드 (DB 역할 권한)
 
 function qs(q: Record<string, string | number | undefined>) {
   const p = new URLSearchParams()

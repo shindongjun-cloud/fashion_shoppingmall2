@@ -23,7 +23,7 @@ import com.fashionshop.common.error.BusinessRuleException;
 @Service
 public class AdminStatsService {
 
-    static final Set<String> ROLES = Set.of("SUPER", "FINANCE", "MARKETING", "PRODUCT_MD");
+    static final String ROLES = com.fashionshop.admin.AdminPermissions.STATS_VIEW;
 
     private final JdbcClient jdbc;
 
@@ -369,7 +369,7 @@ public class AdminStatsService {
 
     @Transactional(readOnly = true)
     public List<WithdrawalRow> withdrawals(ActiveAdmin admin, String status, String reasonType, LocalDate from, LocalDate to) {
-        if (admin == null || !Set.of("SUPER", "CS").contains(admin.roleCode())) throw new BusinessRuleException("탈퇴 회원은 최고 관리자·고객센터 역할만 볼 수 있어요");
+        if (admin == null || !admin.can(com.fashionshop.admin.AdminPermissions.WITHDRAWAL_VIEW)) throw new BusinessRuleException("탈퇴 회원은 최고 관리자·고객센터 역할만 볼 수 있어요");
         Range r = range(from, to, 366 * 3);
         StringBuilder where = new StringBuilder(" WHERE w.created_at >= ? AND w.created_at < ? + INTERVAL 1 DAY");
         List<Object> params = new ArrayList<>(List.of(r.from(), r.to()));
@@ -406,7 +406,7 @@ public class AdminStatsService {
     }
 
     static void require(ActiveAdmin admin) {
-        if (admin == null || !ROLES.contains(admin.roleCode())) throw new BusinessRuleException("통계는 최고 관리자·재무·마케팅·상품 MD 역할만 볼 수 있어요");
+        if (admin == null || !admin.can(ROLES)) throw new BusinessRuleException("통계는 최고 관리자·재무·마케팅·상품 MD 역할만 볼 수 있어요");
     }
 
     static long num(Map<String, Object> m, String k) {

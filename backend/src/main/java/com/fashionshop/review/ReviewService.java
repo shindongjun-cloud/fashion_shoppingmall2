@@ -36,7 +36,7 @@ public class ReviewService {
     public static final long TEXT_POINT = 100;
     public static final long PHOTO_POINT = 500;
     static final int MAX_PHOTOS = 5;
-    static final Set<String> ADMIN_ROLES = Set.of("SUPER", "CS", "MARKETING");
+    static final String ADMIN_ROLES = com.fashionshop.admin.AdminPermissions.REVIEW_MANAGE;
     /** 리뷰를 쓸 수 있는 물건 상태 */
     static final String DONE_ITEM = "('ORDER_ITEM_STATUS.DELIVERED', 'ORDER_ITEM_STATUS.CONFIRMED', 'ORDER_ITEM_STATUS.EXCHANGED')";
     /** 진행 중 클레임 (oi = order_item) */
@@ -47,6 +47,20 @@ public class ReviewService {
     private final JdbcClient jdbc;
     private final DbSession session;
     private final Path photoDir;
+    private com.fashionshop.customer.MemberNotifier notifier;
+
+    /** 리뷰 답변·숨김 알림 (회원 알림). 생성자 대신 주입: 테스트에서 new ReviewService(...)를 쓰는 곳이 있어서 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setNotifier(com.fashionshop.customer.MemberNotifier notifier) {
+        this.notifier = notifier;
+    }
+
+    /** 리뷰 쓴 회원에게 알림을 "대기"로 남겨요 */
+    private void notice(long reviewId, String template, String related, String by) {
+        if (notifier == null) return;
+        var r = jdbc.sql("SELECT member_id, order_id FROM review WHERE review_id = ?").param(reviewId).query().singleRow();
+        notifier.record(((Number) r.get("member_id")).longValue(), template, ((Number) r.get("order_id")).longValue(), null, related, by);
+    }
 
     public ReviewService(JdbcClient jdbc, DbSession session, @Value("${shop.review.photo-dir:data/review-photos}") String photoDir) {
         this.jdbc = jdbc;
@@ -346,6 +360,7 @@ public class ReviewService {
         if (n == 0) throw new BusinessRuleException("게시 중인 리뷰만 숨길 수 있어요");
         // 개인정보 노출 숨김은 고객 잘못이 아니라 적립 유지 (D2)
         if (!"PRIVACY".equals(reason)) takeBackEarning(reviewId, true, by);
+        notice(reviewId, "REVIEW_HIDDEN", switch (reason) { case "ABUSE" -> "욕설·비방"; case "AD" -> "광고"; default -> "개인정보 노출"; }, by);
     }
 
     /** 숨김 해제 (이의 제기 RV-21). 회수한 적립은 다시 주지 않아요. 반품 완료 숨김은 못 풀어요 */
@@ -364,6 +379,7 @@ public class ReviewService {
         require(admin);
         String text = content == null ? "" : content.strip();
         String by = actor(admin);
+        boolean first = jdbc.sql("SELECT reply_content IS NULL FROM review WHERE review_id = ?").param(reviewId).query(Boolean.class).optional().orElse(false);
         int n;
         if (text.isEmpty()) {
             n = jdbc.sql("UPDATE review SET reply_content = NULL, reply_admin_id = NULL, replied_at = NULL, updated_by = ? WHERE review_id = ?")
@@ -375,6 +391,7 @@ public class ReviewService {
                     .params(text, admin.adminId(), by, reviewId).update();
         }
         if (n == 0) throw new BusinessRuleException("리뷰를 찾을 수 없어요");
+        if (!text.isEmpty() && first) notice(reviewId, "REVIEW_REPLIED", null, by);   // 처음 답변할 때만 알려요(고칠 때는 다시 안 보내요)
     }
 
     // ================================================================ 반품 완료 (환불 쓰기 함수가 불러요, RV-12)
@@ -564,7 +581,7 @@ public class ReviewService {
     }
 
     static void require(ActiveAdmin admin) {
-        if (admin == null || !ADMIN_ROLES.contains(admin.roleCode())) throw new BusinessRuleException("리뷰 관리는 최고 관리자·고객센터·마케팅 역할만 할 수 있어요");
+        if (admin == null || !admin.can(ADMIN_ROLES)) throw new BusinessRuleException("리뷰 관리는 최고 관리자·고객센터·마케팅 역할만 할 수 있어요");
     }
 
     static List<String> split(String s) {

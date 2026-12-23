@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import type { Page } from '../api/admin'
@@ -8,7 +9,7 @@ import { BulkResultBox, ListTools, Pager, SearchPanel } from './orderUi'
 import { ORDER_KEYWORDS, shortDt, useOrderQuery, type KeywordOption } from './orderQuery'
 import { useAdmin } from './useAdmin'
 
-const SHIP_ROLES = ['SUPER', 'WAREHOUSE']
+const SHIP_ROLES = 'order.ship'
 type Tab = 'SHIPPING' | 'DELIVERED' | 'ISSUE' | 'ACCIDENT'
 const ISSUE_LABEL: Record<NonNullable<ShippingRow['issue']>, string> = {
   NOT_RECEIVED: '고객 미수령 신고', PICKUP_OVERDUE: '집하 지연', STALLED: '배송 정체',
@@ -44,11 +45,11 @@ const KEYWORDS: KeywordOption[] = [
 // 배송 중 관리 (카페24 같은 이름 화면 참고): 택배 집하 뒤 ~ 배송 완료. 택배사 조회 연동 전이라 [배송완료 처리]는 관리자가 직접 해요
 export default function AdminShippingPage() {
   const { me } = useAdmin()
-  const canShip = SHIP_ROLES.includes(me?.roleCode ?? '')
+  const canShip = can(me, SHIP_ROLES)
   const [params, setParams] = useSearchParams()
   const tabParam = params.get('tab')
   const tab: Tab = tabParam === 'DELIVERED' || tabParam === 'ISSUE' || tabParam === 'ACCIDENT' ? tabParam : 'SHIPPING'
-  const canAccident = CANCEL_ROLES.includes(me?.roleCode ?? '')
+  const canAccident = can(me, CANCEL_ROLES)
   const [accident, setAccident] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [resolving, setResolving] = useState<ShippingRow | null>(null)

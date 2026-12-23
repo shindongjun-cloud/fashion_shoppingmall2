@@ -41,7 +41,7 @@ export type Checkout = {
 
 // 주문서에서 쓸 수 있는 쿠폰·적립금 (backend BenefitService.forCheckout)
 export type CouponOption = { couponIssueId: number; name: string; condition: string; discount: number; expiresAt: string; usable: boolean; reason: string | null }
-export type CheckoutBenefits = { coupons: CouponOption[]; shippingCoupons: CouponOption[]; pointBalance: number; pointMax: number; pointNote: string | null }
+export type CheckoutBenefits = { coupons: CouponOption[]; shippingCoupons: CouponOption[]; pointBalance: number; pointMax: number; pointRate: number; pointNote: string | null }
 
 export type CheckoutResponse = { checkout: Checkout; tossClientKey: string; paymentConfigProblem: string | null }
 

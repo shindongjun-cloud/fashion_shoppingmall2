@@ -58,6 +58,25 @@ public class PaymentService {
         public static Actor job() {
             return new Actor("JOB", "SYSTEM:JOB");
         }
+
+        /** 토스 웹훅을 받고 토스에 다시 물어 반영 */
+        public static Actor webhook() {
+            return new Actor("WEBHOOK", "SYSTEM:WEBHOOK");
+        }
+
+        /** 매일 대사 작업 */
+        public static Actor reconcile() {
+            return new Actor("RECONCILE", "SYSTEM:RECONCILE");
+        }
+
+        /** 이 처리자가 상태를 바꿀 때 이력 사유: 대사 = 대사로 정정, 웹훅 = 결제사 조회로 확인 (null이면 원래 사유) */
+        String reasonOverride() {
+            return switch (type) {
+                case "RECONCILE" -> "RECONCILE_FIX";
+                case "WEBHOOK" -> "PG_QUERY";
+                default -> null;
+            };
+        }
     }
 
     /** 결제창에 넘길 값 */
@@ -275,8 +294,10 @@ public class PaymentService {
         if (status.equals("PAYMENT_STATUS.DONE")) return;
         LocalDateTime approvedAt = parseTime(text(body, "approvedAt"));
         String receipt = body.hasNonNull("receipt") ? text(body.get("receipt"), "url") : null;
-        session.set(DbSession.PAYMENT_REASON_TYPE, status.equals("PAYMENT_STATUS.UNKNOWN") ? "PG_QUERY" : "APPROVED");
+        session.set(DbSession.PAYMENT_REASON_TYPE, actor.reasonOverride() != null ? actor.reasonOverride()
+                : status.equals("PAYMENT_STATUS.UNKNOWN") ? "PG_QUERY" : "APPROVED");
         session.set(DbSession.PAYMENT_ACTOR_TYPE, actor.type());
+        if (actor.reasonOverride() != null) session.set(DbSession.PAYMENT_REASON, "토스 조회 결과 반영(" + ("RECONCILE".equals(actor.type()) ? "매일 대사" : "웹훅") + ")");
         // 관리자가 바꾼 결제 상태는 이력 사유가 필수예요 (PM-62)
         if ("ADMIN".equals(actor.type())) session.set(DbSession.PAYMENT_REASON, "관리자 결제 확인: 토스 조회 결과 반영");
         jdbc.sql("""
@@ -549,7 +570,7 @@ public class PaymentService {
     private void failPayment(long paymentId, String code, String message, String guide, Actor actor) {
         String status = jdbc.sql("SELECT status FROM payment WHERE payment_id = ? FOR UPDATE").param(paymentId).query(String.class).single();
         if (!status.equals("PAYMENT_STATUS.IN_PROGRESS") && !status.equals("PAYMENT_STATUS.UNKNOWN")) return;
-        session.set(DbSession.PAYMENT_REASON_TYPE, "REJECTED");
+        session.set(DbSession.PAYMENT_REASON_TYPE, actor.reasonOverride() != null ? actor.reasonOverride() : "REJECTED");
         session.set(DbSession.PAYMENT_REASON, cut(code, 300));
         session.set(DbSession.PAYMENT_ACTOR_TYPE, actor.type());
         jdbc.sql("""

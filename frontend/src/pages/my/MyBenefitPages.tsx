@@ -38,6 +38,7 @@ export function MyPointsPage() {
         </table>
         <ul className="my-notes">
           <li>적립금은 1,000P 이상일 때 10P 단위로 쓸 수 있어요.</li>
+          {b && b.pointRate < 100 && <li>한 주문에는 상품 금액(쿠폰 할인 뒤)의 {b.pointRate}%까지 쓸 수 있어요.</li>}
           <li>구매 적립은 구매 확정일부터 12개월, 그 밖의 적립은 6개월 동안 쓸 수 있어요.</li>
           <li>리뷰를 쓰면 글 100P · 사진 500P를 구매 확정 때 적립해 드려요. <Link to="/my/reviews">리뷰 쓰기 →</Link></li>
         </ul>

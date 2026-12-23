@@ -12,15 +12,30 @@ type Step = {
   at: string; action: string; productCode: string | null; productName: string | null; skuCode: string | null; option: string | null; query: string | null
   status: number; rejected: boolean; durationMs: number; staySec: number | null
 }
-type Visit = { clientCode: string | null; serviceName: string | null; grantId: number | null; startedAt: string; seconds: number; requests: number; added: boolean; demo: boolean; steps: Step[] }
+type Visit = {
+  clientCode: string | null; serviceName: string | null; grantId: number | null; startedAt: string; seconds: number; requests: number; added: boolean
+  entry: string; outcome: string; demo: boolean; steps: Step[]
+}
+type OutcomeRow = { entry: string; visits: number; added: number; addedLater: number; viewedLeft: number; searchLeft: number; other: number }
 type Activity = {
   from: string; to: string; days: number; visitGapMin: number; viewToAddMin: number; keepDays: number; clients: { code: string; name: string }[]; summary: Summary
-  actions: ActionRow[]; products: ProductRow[]; searches: { query: string; count: number }[]; visits: Visit[]; demoRows: number; truncated: boolean
+  actions: ActionRow[]; products: ProductRow[]; searches: { query: string; count: number }[]; outcomes: OutcomeRow[]; leftSearches: { query: string; count: number }[]
+  visits: Visit[]; demoRows: number; truncated: boolean
 }
 
 const ACTION_LABEL: Record<string, string> = {
   SEARCH: '검색', PRODUCT: '상품 보기', CART_ADD: '장바구니 담기', CART_VIEW: '장바구니 보기', CART_REMOVE: '장바구니 빼기', TOKEN: '접근 토큰 받기',
 }
+// 방문 결과: 들어온 방식 × 끝난 방식. "떠남"은 추측이에요(다른 사이트로 갔는지는 알 수 없어요)
+const ENTRY_LABEL: Record<string, string> = { SEARCH: '검색으로 시작', PRODUCT: '상품으로 바로 시작', CART: '담기·장바구니로 시작', OTHER: '기타 (토큰만 등)', ALL: '합계' }
+const OUTCOMES = [
+  { key: 'added', code: 'ADDED', label: '담음', color: '#257de0' },
+  { key: 'addedLater', code: 'ADDED_LATER', label: '이어서 담음', color: '#8fbcf0' },
+  { key: 'viewedLeft', code: 'VIEWED_LEFT', label: '보기만 하고 떠남', color: '#c3c8cf' },
+  { key: 'searchLeft', code: 'SEARCH_LEFT', label: '검색만 하고 떠남', color: '#7d8590' },
+  { key: 'other', code: 'OTHER', label: '기타', color: '#e6e8eb' },
+] as const
+const OUTCOME_LABEL: Record<string, string> = Object.fromEntries(OUTCOMES.map((o) => [o.code, o.label]))
 const RANGES = [{ days: 1, label: '오늘' }, { days: 7, label: '최근 7일' }, { days: 30, label: '최근 30일' }]
 const n = (v: number) => v.toLocaleString('ko-KR')
 const rate = (a: number, b: number) => (b === 0 ? '-' : `${Math.round((a / b) * 100)}%`)
@@ -109,6 +124,55 @@ export default function AdminAgentActivity() {
 
       {data && (
         <>
+          {(() => {
+            const all = data.outcomes.find((o) => o.entry === 'ALL')
+            if (!all) return null
+            return (
+              <div className="dash-grid agent-grid">
+                <div className="todo-card">
+                  <h2>방문 결과 <small>어떻게 들어와서 어떻게 끝났나 · 방문 {n(all.visits)}번</small></h2>
+                  {all.visits === 0 ? <p className="admin-muted">이 기간에 방문이 없어요.</p> : <>
+                    <div className="outcome-bar" role="img" aria-label={OUTCOMES.map((o) => `${o.label} ${all[o.key]}번`).join(', ')}>
+                      {OUTCOMES.filter((o) => all[o.key] > 0).map((o) => (
+                        <i key={o.key} style={{ flexGrow: all[o.key], background: o.color }} title={`${o.label} ${n(all[o.key])}번 (${rate(all[o.key], all.visits)})`} />
+                      ))}
+                    </div>
+                    <ul className="outcome-legend">
+                      {OUTCOMES.map((o) => (
+                        <li key={o.key}><span className="sw" style={{ background: o.color }} />{o.label} <b>{rate(all[o.key], all.visits)}</b> <small>{n(all[o.key])}번</small></li>
+                      ))}
+                    </ul>
+                    <div className="table-wrap"><table className="top-table outcome-table">
+                      <thead><tr><th>들어온 방식</th><th className="num">방문</th>{OUTCOMES.map((o) => <th key={o.key} className="num">{o.label}</th>)}</tr></thead>
+                      <tbody>
+                        {data.outcomes.map((r) => (
+                          <tr key={r.entry} className={r.entry === 'ALL' ? 'sum' : ''}>
+                            <td className="nm">{ENTRY_LABEL[r.entry] ?? r.entry}</td>
+                            <td className="num">{n(r.visits)}</td>
+                            {OUTCOMES.map((o) => (
+                              <td key={o.key} className="num">{n(r[o.key])}{r[o.key] > 0 && <small className="admin-muted"> {rate(r[o.key], r.visits)}</small>}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table></div>
+                  </>}
+                </div>
+                <div className="todo-card">
+                  <h2>검색만 하고 떠난 검색어 <small>상품을 하나도 안 보고 간 방문 · 최대 10개</small></h2>
+                  {data.leftSearches.length === 0 ? <p className="admin-muted">이 기간에 검색만 하고 떠난 방문이 없어요.</p> : (
+                    <ul className="donut-legend">
+                      {data.leftSearches.map((q) => (
+                        <li key={q.query}><span className="nm">{q.query}</span><span className="pct" /><span className="amt">{n(q.count)}번</span></li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="admin-muted outcome-hint">검색 결과가 마음에 들지 않았을 수 있어요. 상품 구성이나 상품명을 고칠 때 참고하세요.</p>
+                </div>
+              </div>
+            )
+          })()}
+
           <div className="dash-grid agent-grid">
             <div className="todo-card">
               <h2>에이전트가 많이 본 상품 <small>머문 시간 = 상품을 본 뒤 다음 요청까지 · 최대 20개</small></h2>
@@ -166,7 +230,8 @@ export default function AdminAgentActivity() {
                         <span className="visit-time">{mdhm(v.startedAt)}</span>
                         <span className="visit-who">{v.serviceName ?? '키 없음·무효'} <small>{v.grantId != null ? `회원 연결 #${v.grantId}` : '토큰 없이'}</small></span>
                         <span className="visit-meta">요청 {n(v.requests)}개 · {dur(v.seconds)}</span>
-                        <span className={`visit-tag ${v.added ? 'add' : ''}`}>{v.added ? '담기까지 감' : '둘러보기만'}</span>
+                        <span className="visit-tag entry">{ENTRY_LABEL[v.entry] ?? v.entry}</span>
+                        <span className={`visit-tag ${v.outcome === 'ADDED' || v.outcome === 'ADDED_LATER' ? 'add' : ''}`}>{OUTCOME_LABEL[v.outcome] ?? v.outcome}</span>
                         {v.demo && <span className="visit-tag demo">데모</span>}
                       </summary>
                       <ol className="visit-steps">
@@ -198,6 +263,10 @@ export default function AdminAgentActivity() {
           </div>
           <p className="admin-muted">
             방문 = 같은 에이전트·같은 회원 연결의 요청이 {data.visitGapMin}분 넘게 끊기지 않고 이어진 묶음이에요. 토큰 없이 조회하면 회원을 알 수 없어서 따로 묶여요.
+            방문 결과의 "이어서 담음"은 그 방문에서는 안 담았지만 시작부터 끝나고 {data.viewToAddMin}분 안에 같은 에이전트가 다른 방문(주로 회원 연결 뒤)으로 담은 경우예요.
+            "담기·장바구니로 시작"은 대개 토큰 없이 먼저 둘러본 뒤 회원 연결 토큰을 받아 바로 담은 방문이에요. 앞서 둘러본 방문은 "이어서 담음"으로 세요.
+            토큰 없는 요청은 회원을 알 수 없어서, 같은 에이전트가 여러 회원 일을 동시에 하면 한 방문으로 합쳐질 수 있어요.
+            "떠남"은 우리 서버에 다음 요청이 없었다는 뜻일 뿐, 다른 사이트로 갔는지는 알 수 없어요(추측 지표).
             "본 뒤 담김"은 상품을 본 뒤 {data.viewToAddMin}분 안에 같은 에이전트가 그 상품을 담은 경우예요(토큰과 함께 봤으면 같은 회원 연결만). 참고용이에요.
             고객 브라우저에는 아무것도 심지 않고, 서버가 받은 에이전트 요청만 적어요. 기록은 {data.keepDays}일 지나면 자동으로 지워져요.
           </p>

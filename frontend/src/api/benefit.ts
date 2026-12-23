@@ -6,6 +6,7 @@ export type MyBenefits = {
   balance: number; pending: number; expiringSoon: number
   ledger: { at: string; type: string; change: number; balanceAfter: number; reason: string | null; orderNo: string | null }[]
   coupons: { couponIssueId: number; name: string; condition: string; status: string; expiresAt: string }[]
+  pointRate: number   // 주문당 적립금 사용 비율 상한 %
 }
 export const COUPON_STATUS_LABEL: Record<string, string> = {
   AVAILABLE: '사용 가능', RESERVED: '결제 대기 주문에 사용 중', USED: '사용함', EXPIRED: '기간 만료', VOIDED_WITHDRAW: '소멸', REVOKED: '회수됨',
@@ -43,10 +44,10 @@ export const PURPOSES = [
   { value: 'BIRTHDAY', label: '생일 (연 1회)' },
   { value: 'REGULAR', label: '회원 정기 (월 1회)' },
 ]
-export const COUPON_EDIT_ROLES = ['SUPER', 'MARKETING']
-export const COUPON_ISSUE_ROLES = ['SUPER', 'MARKETING', 'CS']
-export const POINT_EDIT_ROLES = ['SUPER', 'CS']
-export const BENEFIT_VIEW_ROLES = ['SUPER', 'MARKETING', 'CS', 'FINANCE']
+export const COUPON_EDIT_ROLES = 'coupon.edit'   // 권한 코드 (DB 역할 권한)
+export const COUPON_ISSUE_ROLES = 'coupon.issue'   // 권한 코드 (DB 역할 권한)
+export const POINT_EDIT_ROLES = 'point.grant'   // 권한 코드 (DB 역할 권한)
+export const BENEFIT_VIEW_ROLES = 'benefit.view'   // 권한 코드 (DB 역할 권한)
 
 export const fetchPolicies = () => getJson<PolicyRow[]>('/api/admin/coupons')
 export const createPolicy = (f: PolicyForm) => postJson<{ code: string }>('/api/admin/coupons', f)
@@ -87,7 +88,7 @@ export type PromotionForm = {
   discountValue: number | null; startAt: string; endAt: string
 }
 export type PromotionAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'CONFIRM' | 'CANCEL' | 'END'
-export const PROMOTION_EDIT_ROLES = ['SUPER', 'MARKETING']
+export const PROMOTION_EDIT_ROLES = 'promotion.edit'   // 권한 코드 (DB 역할 권한)
 export const END_REASONS = [
   { value: 'MISTAKE', label: '오입력 (이 가격의 결제 대기 주문을 취소해요)' },
   { value: 'QUALITY', label: '품질 문제' },

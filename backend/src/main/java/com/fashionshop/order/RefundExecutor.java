@@ -35,10 +35,13 @@ public class RefundExecutor {
     private final com.fashionshop.benefit.BenefitService benefits;
     private final com.fashionshop.review.ReviewService reviews;
     private final TransactionTemplate tx;
+    private final RefundTransferService transfers;
     private final SecureRandom random = new SecureRandom();
 
     public RefundExecutor(JdbcClient jdbc, DbSession session, TossGateway toss, PlatformTransactionManager txm,
-                          com.fashionshop.benefit.BenefitService benefits, com.fashionshop.review.ReviewService reviews) {
+                          com.fashionshop.benefit.BenefitService benefits, com.fashionshop.review.ReviewService reviews,
+                          RefundTransferService transfers) {
+        this.transfers = transfers;
         this.benefits = benefits;
         this.reviews = reviews;
         this.jdbc = jdbc;
@@ -47,12 +50,19 @@ public class RefundExecutor {
         this.tx = new TransactionTemplate(txm);
     }
 
-    /** 토스에 보낼 준비가 된 결제 취소. done = 0원 환불이라 보낼 게 없이 바로 끝남 */
+    /**
+     * 토스에 보낼 준비가 된 결제 취소. done = 0원 환불이라 보낼 게 없이 바로 끝남.
+     * direct = 토스로 취소할 수 없어 직접 송금(계좌 대기)으로 보냄(PM-68·142) → send가 ACCOUNT_WAIT를 돌려줘요
+     */
     public record Prepared(long orderId, String orderNo, long paymentId, int cancelSeq, String paymentKey, String key, long amount,
-                           String claimNo, String refundNo, long refundId, String reason, String actorType, boolean full, boolean done) {
+                           String claimNo, String refundNo, long refundId, String reason, String actorType, boolean full, boolean done, boolean direct) {
+        public Prepared(long orderId, String orderNo, long paymentId, int cancelSeq, String paymentKey, String key, long amount,
+                        String claimNo, String refundNo, long refundId, String reason, String actorType, boolean full, boolean done) {
+            this(orderId, orderNo, paymentId, cancelSeq, paymentKey, key, amount, claimNo, refundNo, refundId, reason, actorType, full, done, false);
+        }
     }
 
-    /** result: DONE(취소 완료) / FAILED(토스가 거절, 다시 시도 가능) / UNKNOWN(응답 없음, 확인 필요 화면에서 정리) */
+    /** result: DONE(취소 완료) / FAILED(토스가 거절, 다시 시도 가능) / UNKNOWN(응답 없음, 확인 필요 화면에서 정리) / ACCOUNT_WAIT(직접 송금, 고객 계좌 기다림) */
     public record Outcome(String result, String tossMessage) {
     }
 
@@ -82,6 +92,11 @@ public class RefundExecutor {
         long paymentId = ((Number) pay.get("payment_id")).longValue();
         long cancelable = ((Number) pay.get("cancelable_amount")).longValue();
         if (amount > cancelable) throw new BusinessRuleException("환불 금액(" + amount + "원)이 취소 가능 금액(" + cancelable + "원)보다 커요");
+        // 토스로 취소할 수 없으면(부분 취소 불가 결제의 일부·직접 송금한 결제) 직접 송금: 계좌 대기 + 고객에게 계좌 요청
+        if ("REFUND_STATUS.CALCULATING".equals(r.get("status")) && transfers.needsDirect(paymentId, amount)) {
+            transfers.toAccountWait(refundId, by);
+            return new Prepared(orderId, orderNo, paymentId, 0, null, null, amount, claimNo, refundNo, refundId, reasonText, actorType, false, false, true);
+        }
         if ("REFUND_STATUS.CALCULATING".equals(r.get("status"))) {
             jdbc.sql("UPDATE refund SET status = 'REFUND_STATUS.EXECUTE_WAIT', updated_by = ? WHERE refund_id = ?").params(by, refundId).update();
         }
@@ -101,6 +116,7 @@ public class RefundExecutor {
     /** 토스 취소를 보내고(거래 밖) 결과를 반영해요(짧은 거래) */
     public Outcome send(Prepared p, String by) {
         if (p.done()) return new Outcome("DONE", null);
+        if (p.direct()) return new Outcome("ACCOUNT_WAIT", null);
         // 남은 금액 전부면 금액 없이(전액 취소), 아니면 부분 취소 금액
         TossGateway.Result r = toss.cancel(p.paymentId(), p.cancelSeq(), p.paymentKey(), p.full() ? null : p.amount(), p.reason(), p.key());
         String result = tx.execute(st -> apply(p.paymentId(), p.cancelSeq(), r, p.actorType(), by));
@@ -185,6 +201,8 @@ public class RefundExecutor {
         // 그 주문의 그 상품 줄이 모두 반품 완료면 리뷰 숨김 (RV-12)
         reviews.onItemsReturned(orderId, by);
         for (long id : claims) closeClaimIfDone(id, by, "환불 완료");
+        // 환급 기한보다 늦게 끝났으면 지연배상금 환불 (RF-69)
+        transfers.afterCompleted(refundId, by);
     }
 
     /** 클레임의 물건이 모두 끝났으면(환불 완료·교환 완료·철회·반송 완료) 클레임 완료. 모두 철회면 클레임 철회 */

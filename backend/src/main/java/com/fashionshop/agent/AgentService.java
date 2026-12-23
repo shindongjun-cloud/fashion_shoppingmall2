@@ -33,7 +33,7 @@ import com.fashionshop.product.catalog.ProductCatalogService;
 @Service
 public class AgentService {
 
-    public static final Set<String> ROLES = Set.of("SUPER");
+    public static final String ROLES = com.fashionshop.admin.AdminPermissions.AGENT_MANAGE;
     public static final int ADD_MAX_QTY = 5;
     public static final int GRANT_DEFAULT_DAYS = 90;
     public static final int GRANT_MAX_DAYS = 365;
@@ -49,6 +49,24 @@ public class AgentService {
     private final CartService cart;
     private final ProductCatalogService catalog;
     private final SecureRandom random = new SecureRandom();
+    private com.fashionshop.customer.MemberNotifier notifier;
+
+    /** 정지·해지 알림 (회원 알림). 생성자를 바꾸지 않으려고 setter로 받아요 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setNotifier(com.fashionshop.customer.MemberNotifier notifier) {
+        this.notifier = notifier;
+    }
+
+    /** 이 에이전트에 위임 중(사용·일시 정지)인 회원 모두에게 "정지·해지" 알림을 대기로 남겨요 */
+    private void noticeMembers(long clientId, String what, String by) {
+        if (notifier == null) return;
+        var r = jdbc.sql("SELECT service_name, client_code FROM agent_client WHERE agent_client_id = ?").param(clientId).query().singleRow();
+        String related = "AI 에이전트 '" + r.get("service_name") + "'(" + r.get("client_code") + ") " + what;
+        for (long m : jdbc.sql("""
+                SELECT DISTINCT member_id FROM member_agent_grant
+                 WHERE agent_client_id = ? AND status IN ('AGENT_GRANT_STATUS.ACTIVE', 'AGENT_GRANT_STATUS.PAUSED')""").param(clientId).query(Long.class).list())
+            notifier.record(m, "AGENT_SUSPENDED", null, null, related, by);
+    }
     /** 분당 요청 수 (키 또는 IP → [분, 횟수]). 서버 1대 기준. 여러 대면 Redis 같은 공용 캐시로 바꿔요 */
     private final Map<String, long[]> rate = new ConcurrentHashMap<>();
 
@@ -197,6 +215,7 @@ public class AgentService {
                 if (!"AGENT_CLIENT_STATUS.APPROVED".equals(st)) throw new BusinessRuleException("승인된 에이전트만 정지할 수 있어요");
                 String why = reason(reason, "정지 사유");
                 session.set(DbSession.AUDIT_REASON, "정지: " + why);
+                noticeMembers(id, "정지", by);
                 jdbc.sql("""
                         UPDATE agent_client SET status = 'AGENT_CLIENT_STATUS.SUSPENDED', suspend_reason = ?, tokens_invalid_before_at = NOW(3), updated_by = ?
                          WHERE agent_client_id = ?""").params(why, by, id).update();
@@ -220,6 +239,7 @@ public class AgentService {
                     // 신청만 하고 승인 전: 승인 칸 없이 해지할 수 없어서(CHECK) 기록만 남기고 지워요
                     jdbc.sql("DELETE FROM agent_client WHERE agent_client_id = ?").param(id).update();
                 } else {
+                    noticeMembers(id, "해지", by);
                     jdbc.sql("""
                             UPDATE agent_client SET status = 'AGENT_CLIENT_STATUS.TERMINATED', suspend_reason = ?, tokens_invalid_before_at = NOW(3), updated_by = ?
                              WHERE agent_client_id = ?""").params(why, by, id).update();
@@ -544,7 +564,7 @@ public class AgentService {
     }
 
     private static void require(ActiveAdmin admin) {
-        if (admin == null || !ROLES.contains(admin.roleCode())) throw new BusinessRuleException("AI 에이전트 관리는 최고 관리자만 할 수 있어요");
+        if (admin == null || !admin.can(ROLES)) throw new BusinessRuleException("AI 에이전트 관리는 최고 관리자만 할 수 있어요");
     }
 
     private static String reason(String r, String label) {

@@ -1,13 +1,32 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import { STAFF_STATUS_LABEL, fetchStaff, reissueStaff, unlockStaff, type StaffRow } from '../api/staff'
 import ReverifyField from './ReverifyField'
+import MasterDataPanel from './MasterDataPanel'
+import RolePermissions from './RolePermissions'
 import { shortDt } from './orderQuery'
 
 type Action = { row: StaffRow; kind: 'UNLOCK' | 'REISSUE' }
 
 // 관리자 계정 (최고 관리자만): 잠금 풀기, 비밀번호·OTP 초기화(임시 비밀번호는 한 번만 보여요). 본인 계정은 다른 최고 관리자가 해 줘요
+// 두 번째 탭 "기준 정보"(?view=MASTER): 달력·공통 코드·약관·사업자 정보·배송비 (왼쪽 메뉴는 그대로 두려고 여기에 붙여요)
 export default function AdminStaffPage() {
+  const [params, setParams] = useSearchParams()
+  const master = params.get('view') === 'MASTER'
+  return (
+    <section>
+      <h1 className="admin-title">{master ? '기준 정보' : '관리자 계정'}</h1>
+      <div className="order-tabs">
+        <button type="button" className={master ? '' : 'on'} onClick={() => setParams({})}>관리자 계정 · 역할 권한</button>
+        <button type="button" className={master ? 'on' : ''} onClick={() => setParams({ view: 'MASTER' })}>기준 정보</button>
+      </div>
+      {master ? <MasterDataPanel /> : <StaffAccounts />}
+    </section>
+  )
+}
+
+function StaffAccounts() {
   const [rows, setRows] = useState<StaffRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [action, setAction] = useState<Action | null>(null)
@@ -19,8 +38,7 @@ export default function AdminStaffPage() {
   useEffect(load, [load])
 
   return (
-    <section>
-      <h1 className="admin-title">관리자 계정</h1>
+    <>
       <p className="admin-muted">5번 틀려 잠긴 계정은 잠금을 풀거나, 비밀번호·OTP를 잊었으면 초기화해요. 초기화하면 그 직원의 로그인이 모두 끊기고,
         임시 비밀번호(24시간)로 들어와 새 비밀번호·OTP 등록·보안 서약을 다시 해요. 기록은 감사 로그에 남아요.</p>
       {error && <div className="form-error"><p>{error}</p></div>}
@@ -62,7 +80,8 @@ export default function AdminStaffPage() {
         setAction(null); setMsg(text); load()
         if (temp) setIssued({ name: action.row.name, email: action.row.email, ...temp })
       }} />}
-    </section>
+      {rows && <RolePermissions />}
+    </>
   )
 }
 

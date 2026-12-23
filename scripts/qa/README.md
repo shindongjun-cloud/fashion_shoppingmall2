@@ -26,4 +26,13 @@ npm install
 | `agent-log-check.mjs` | AI 에이전트 요청 기록 탭(기간 3개·에이전트 고르기·휴대폰) + 상품 상세 구조화 데이터(JSON-LD)가 화면·API와 같은지 | `node agent-log-check.mjs out 5173` |
 | `unsel.mjs` | 점검 뒤 데모 고객 장바구니 선택 해제 | `node unsel.mjs 5173` |
 
-정상 결과: `full-check`에서 오류 화면은 로그인 전 `/api/me` 401(고객 첫 화면 6개)뿐이에요.
+정상 결과: `full-check`에서 오류 화면은 로그인 전 `/api/me` 401(고객 화면 7개, 2026-12-23 리뷰 운영 정책 추가)뿐이에요.
+
+## 묶음 점검 (2026-12-23)
+
+| 스크립트 | 보는 것 | DB를 바꾸나 |
+| --- | --- | --- |
+| `node reconcile-check.mjs <out> [포트]` | 결제 확인 > 매일 대사 | 아니요 |
+| `node refund-extras-check.mjs <out> [포트] [convert]` | 계좌 송금 처리·직접 송금 전환·신청 없는 반품·판매 후 품절 칸 | `convert`를 주면 실패 환불 1건을 직접 송금으로 바꿔요 |
+| `node master-data-check.mjs <out> [포트]` | 관리자 계정 > 기준 정보 5개 탭 | 아니요(보기만) |
+| `node point-cap-check.mjs <out> [포트] [cheap]` | 주문서 적립금 사용 비율 상한(30%), 마이페이지 안내. cheap = 가장 싼 상품을 잠깐 담아 비율이 걸리는 경우 확인 | 장바구니 선택을 잠깐 바꾸고 끝나면 원래대로 (주문은 안 만듦) |

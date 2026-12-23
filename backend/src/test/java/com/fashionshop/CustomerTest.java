@@ -148,6 +148,10 @@ class CustomerTest extends IntegrationTest {
             customers.completeWithdrawal(w);
         });
         assertThat(jdbc.queryForObject("SELECT status FROM member WHERE member_id = ?", String.class, id)).isEqualTo("MEMBER_STATUS.WITHDRAWN");
+        // 탈퇴 완료 알림은 개인정보를 지우기 전에 바로 보냈어요 (받은 곳 표시값이 남고 "발송 완료")
+        assertThat(jdbc.queryForObject("""
+                SELECT CONCAT(status, '|', recipient_masked <> '(이메일 없음)') FROM member_notification
+                 WHERE customer_id = ? AND notification_type = 'NOTIFICATION_TYPE.WITHDRAW_DONE'""", String.class, id)).isEqualTo("NOTIFICATION_STATUS.SENT|1");
         assertThat(count("SELECT COUNT(*) FROM login_method WHERE member_id = " + id)).isZero();
         assertThat(count("SELECT COUNT(*) FROM member_address WHERE member_id = " + id)).isZero();
         assertThat(count("SELECT COUNT(*) FROM email_verification WHERE member_id = " + id)).isZero();
@@ -174,6 +178,58 @@ class CustomerTest extends IntegrationTest {
         customers.cancelWithdrawal(id);
         assertThat(jdbc.queryForObject("SELECT status FROM member WHERE member_id = ?", String.class, id)).isEqualTo("MEMBER_STATUS.ACTIVE");
         assertThat(count("SELECT COUNT(*) FROM member_withdrawal WHERE member_id = " + id + " AND status = 'WITHDRAWAL_STATUS.CANCELED'")).isEqualTo(1);
+    }
+
+    @Autowired com.fashionshop.customer.VerificationCleanup cleanup;
+
+    @Test
+    void 이메일_휴대폰_인증_기록은_30일_지나면_지워지고_최근_기록은_남는다() {
+        String tag = Long.toHexString(System.nanoTime());
+        String oldE = (tag + "e1").repeat(8).substring(0, 64), newE = (tag + "e2").repeat(8).substring(0, 64);
+        String oldP = (tag + "p1").repeat(8).substring(0, 64), newP = (tag + "p2").repeat(8).substring(0, 64);
+        String email = "INSERT INTO email_verification (email_hash, verification_purpose_type, code_hash, expires_at, status, created_at, created_by, updated_by)"
+                + " VALUES (?, 'VERIFICATION_PURPOSE_TYPE.SIGNUP', ?, NOW(3) - INTERVAL ? DAY + INTERVAL 5 MINUTE, 'EMAIL_VERIFICATION_STATUS.INVALID', NOW(3) - INTERVAL ? DAY, 'test', 'test')";
+        jdbc.update(email, oldE, oldE, 31, 31);
+        jdbc.update(email, newE, newE, 29, 29);
+        String phone = "INSERT INTO phone_verification (phone_hash, purpose_type, code_hash, expires_at, status, created_at, created_by, updated_by)"
+                + " VALUES (?, 'SIGNUP', ?, NOW(3) - INTERVAL ? DAY + INTERVAL 2 MINUTE, 'INVALID', NOW(3) - INTERVAL ? DAY, 'test', 'test')";
+        jdbc.update(phone, oldP, oldP, 31, 31);
+        jdbc.update(phone, newP, newP, 29, 29);
+
+        var r = cleanup.purge(com.fashionshop.customer.VerificationCleanup.KEEP_DAYS);
+        assertThat(r.emails()).isGreaterThanOrEqualTo(1);
+        assertThat(r.phones()).isGreaterThanOrEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM email_verification WHERE email_hash = '" + oldE + "'")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM email_verification WHERE email_hash = '" + newE + "'")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM phone_verification WHERE phone_hash = '" + oldP + "'")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM phone_verification WHERE phone_hash = '" + newP + "'")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM email_verification WHERE created_at < NOW(3) - INTERVAL 30 DAY")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM phone_verification WHERE created_at < NOW(3) - INTERVAL 30 DAY")).isZero();
+    }
+
+    @Autowired com.fashionshop.customer.SessionCleanup sessionCleanup;
+
+    @Test
+    void 끝난_세션은_3개월_지나면_지워지고_최근_세션과_사용_중_세션은_남는다() {
+        String u = uniq();
+        long member = signup(own(u + "@example.com", u));   // 회원ID = 고객ID
+        String tag = Long.toHexString(System.nanoTime());
+        String sql = "INSERT INTO session (customer_id, customer_type, session_type, session_token_hash, is_remember_login, login_method_type, expires_at, status,"
+                + " created_at, created_by, updated_at, updated_by) VALUES (?, 'CUSTOMER_TYPE.MEMBER', 'SESSION_TYPE.LOGIN', ?, 0, 'LOGIN_METHOD_TYPE.OWN',"
+                + " NOW(3) - INTERVAL ? DAY + INTERVAL 12 HOUR, ?, NOW(3) - INTERVAL ? DAY, 'test', NOW(3) - INTERVAL ? DAY, 'test')";
+        String[] h = new String[5];
+        for (int i = 0; i < 5; i++) h[i] = (tag + "s" + i).repeat(10).substring(0, 64);
+        jdbc.update(sql, member, h[0], 100, "SESSION_STATUS.ENDED", 100, 100);    // 100일 전에 로그아웃 → 지움
+        jdbc.update(sql, member, h[1], 80, "SESSION_STATUS.REVOKED", 80, 80);     // 80일 전 강제 종료 → 남김
+        jdbc.update(sql, member, h[2], 100, "SESSION_STATUS.ACTIVE", 100, 100);   // 100일 전에 만료(사용 상태 그대로) → 지움
+        jdbc.update(sql, member, h[3], 80, "SESSION_STATUS.ACTIVE", 80, 80);      // 80일 전 만료 → 남김
+        jdbc.update(sql, member, h[4], 120, "SESSION_STATUS.ENDED", 120, 10);     // 120일 전 생성, 10일 전 종료 → 남김(끝난 때 기준)
+
+        assertThat(sessionCleanup.purge(com.fashionshop.customer.SessionCleanup.KEEP_MONTHS)).isGreaterThanOrEqualTo(2);
+        int[] expect = {0, 1, 0, 1, 1};
+        for (int i = 0; i < 5; i++)
+            assertThat(count("SELECT COUNT(*) FROM session WHERE session_token_hash = '" + h[i] + "'")).as("세션 " + i).isEqualTo(expect[i]);
+        jdbc.update("DELETE FROM session WHERE session_token_hash IN (?, ?, ?)", h[1], h[3], h[4]);
     }
 
     private long count(String sql) {

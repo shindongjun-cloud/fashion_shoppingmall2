@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { Link, useOutletContext } from 'react-router'
 import { ApiError } from '../api/auth'
 import { PURCHASE_ORDER_ROLES, createPartner, fetchPartners, setPartnerActive, updatePartner, type PartnerForm, type PartnerRow } from '../api/purchase'
@@ -13,7 +14,7 @@ const bizNo = (s: string | null) => (s && s.length === 10 ? `${s.slice(0, 3)}-${
 // 거래처 관리: 발주 상대 공장·공급사. 지우지 않고 "거래 중지"만 해요(지난 발주가 가리켜서). 중지하면 새 발주·확정이 막혀요
 export default function AdminPartnersPage() {
   const { me } = useOutletContext<AdminCtx>()
-  const canEdit = !!me && PURCHASE_ORDER_ROLES.includes(me.roleCode)
+  const canEdit = can(me, PURCHASE_ORDER_ROLES)
   const [rows, setRows] = useState<PartnerRow[] | null>(null)
   const [edit, setEdit] = useState<{ id: number | null; f: PartnerForm } | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)

@@ -21,8 +21,8 @@ import com.fashionshop.common.error.BusinessRuleException;
 @Service
 public class PartnerService {
 
-    static final Set<String> VIEW_ROLES = Set.of("SUPER", "WAREHOUSE", "PRODUCT_MD", "CS", "FINANCE");
-    static final Set<String> EDIT_ROLES = Set.of("SUPER", "PRODUCT_MD");
+    static final String VIEW_ROLES = com.fashionshop.admin.AdminPermissions.PARTNER_VIEW;
+    static final String EDIT_ROLES = com.fashionshop.admin.AdminPermissions.PARTNER_EDIT;
 
     private final JdbcClient jdbc;
     private final DbSession session;
@@ -124,8 +124,8 @@ public class PartnerService {
         return "ADMIN:" + admin.adminId();
     }
 
-    static void require(ActiveAdmin admin, Set<String> roles, String message) {
-        if (admin == null || !roles.contains(admin.roleCode())) throw new BusinessRuleException(message);
+    static void require(ActiveAdmin admin, String permission, String message) {
+        if (admin == null || !admin.can(permission)) throw new BusinessRuleException(message);
     }
 
     static String code(String id) {

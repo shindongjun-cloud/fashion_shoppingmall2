@@ -359,7 +359,8 @@ public class ClaimService {
                                              pickup_zip_code, pickup_name_encrypted, pickup_address_encrypted, pickup_detail_address_encrypted,
                                              pickup_phone_encrypted, pickup_requested_date, created_by, updated_by)
                 VALUES (?, ?, ?, ?, 'PICKUP_REQUEST_TYPE.ADMIN_MANUAL', ?, ?, ?, ?, ?, ?, CURDATE() + INTERVAL 1 DAY, ?, ?)""")
-                .params(no, orderId, originalDelivery, c.exchange() ? "RETURN_SHIPMENT_TYPE.EXCHANGE_PICKUP" : "RETURN_SHIPMENT_TYPE.RETURN_PICKUP",
+                .params(no, orderId, originalDelivery, c.exchange() ? "RETURN_SHIPMENT_TYPE.EXCHANGE_PICKUP"
+                                : "WRONG_DELIVERY".equals(c.reasonCode()) ? "RETURN_SHIPMENT_TYPE.MISDELIVERY_PICKUP" : "RETURN_SHIPMENT_TYPE.RETURN_PICKUP",
                         "PICKUP_PLACE_TYPE." + c.place(), a.get("zip_code"), a.get("recipient_name_encrypted"), crypto.encrypt((String) a.get("road_address")),
                         a.get("detail_address_encrypted"), a.get("recipient_phone_encrypted"), by, by).update());
         long rsId = jdbc.sql("SELECT return_shipment_id FROM return_shipment WHERE return_shipment_no = ?").param(rsNo).query(Long.class).single();

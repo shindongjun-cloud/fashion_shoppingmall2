@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { useOutletContext, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import { POINT_EDIT_ROLES, deductPoints, fetchMemberPoints, grantPoints, searchPoints, type LedgerRow, type MemberPoints, type PendingPointRow, type PointSearch } from '../api/benefit'
@@ -17,7 +18,7 @@ const EARN_TYPES: [string, string][] = [['', '전체'], ['PURCHASE', '구매'], 
 
 export default function AdminPointsPage() {
   const { me } = useOutletContext<AdminCtx>()
-  const canEdit = !!me && POINT_EDIT_ROLES.includes(me.roleCode)
+  const canEdit = can(me, POINT_EDIT_ROLES)
   const [params, setParams] = useSearchParams()
   const memberId = Number(params.get('member') ?? '') || null
   const tab = params.get('tab') === 'PENDING' ? 'PENDING' : 'AVAILABLE'

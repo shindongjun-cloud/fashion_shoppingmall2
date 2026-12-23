@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { Link, useOutletContext, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import {
@@ -20,7 +21,7 @@ const POINT_STATUS: Record<string, string> = { PENDING: '적립 예정', CONFIRM
 
 export default function AdminReviewsPage() {
   const { me } = useOutletContext<AdminCtx>()
-  const canEdit = !!me && REVIEW_ADMIN_ROLES.includes(me.roleCode)
+  const canEdit = can(me, REVIEW_ADMIN_ROLES)
   const [params, setParams] = useSearchParams()
   const tab = params.get('tab') ?? 'ALL'
   const [keyword, setKeyword] = useState(params.get('keyword') ?? '')

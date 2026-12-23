@@ -94,8 +94,11 @@ public class ReturnRefundCalculator {
             }
         }
         // 반송(택배가 고객에게 닿지 못하고 돌아옴): 고객 사유면 편도 배송비 1번만 빼요(반품 배송비·처음 편도 대신, 2026-12-06 사용자 결정)
-        boolean bounce = returnShipmentId != null && "RETURN_SHIPMENT_TYPE.BOUNCE".equals(jdbc.sql(
-                "SELECT return_type FROM return_shipment WHERE return_shipment_id = ?").param(returnShipmentId).query(String.class).single());
+        String returnType = returnShipmentId == null ? null
+                : jdbc.sql("SELECT return_type FROM return_shipment WHERE return_shipment_id = ?").param(returnShipmentId).query(String.class).single();
+        boolean bounce = "RETURN_SHIPMENT_TYPE.BOUNCE".equals(returnType);
+        // 신청 없는 반품은 고객이 직접 보내며 배송비를 이미 냈어요 → 반품 배송비는 빼지 않아요(처음 편도 조건은 그대로)
+        boolean selfSent = "RETURN_SHIPMENT_TYPE.UNREQUESTED_RETURN".equals(returnType);
         if (bounce && customerFault) {
             boolean feeTaken = jdbc.sql("""
                     SELECT COUNT(*) FROM refund_item ri JOIN refund r ON r.refund_id = ri.refund_id
@@ -110,7 +113,7 @@ public class ReturnRefundCalculator {
                     SELECT COUNT(*) FROM refund_item ri JOIN refund r ON r.refund_id = ri.refund_id
                      WHERE ri.deduction_return_shipment_id = ? AND ri.refund_item_type = 'REFUND_ITEM_TYPE.RETURN_FEE_DEDUCT'""")
                     .param(returnShipmentId).query(Long.class).single() > 0;
-            if (!feeTaken && returnFee > 0) {
+            if (!feeTaken && returnFee > 0 && !selfSent) {
                 lines.add(new Line("RETURN_FEE_DEDUCT", -returnFee, "반품 배송비(고객 사유)", null));
                 deductions += returnFee;
             }

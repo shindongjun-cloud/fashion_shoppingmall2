@@ -230,11 +230,12 @@ export type PendingCancel = {
   retryCount: number
   requestedAt: string
   refundNo: string | null
+  refundStatus: string | null   // FAILED면 직접 송금으로 바꿀 수 있어요
 }
 export type PaymentIssues = { payments: PendingPayment[]; cancels: PendingCancel[] }
 
-/** 결제 전액 취소·결제 확인 처리 역할 (서버 AdminPaymentCancelService.CANCEL_ROLES) */
-export const CANCEL_ROLES = ['SUPER', 'CS']
+/** 결제 취소·결제 확인 처리 권한 (서버 AdminPermissions.PAYMENT_CANCEL) */
+export const CANCEL_ROLES = 'payment.cancel'   // 권한 코드 (DB 역할 권한)
 export const CANCEL_REASONS = [
   { value: 'CUSTOMER_CANCEL', label: '고객 요청으로 취소' },
   { value: 'SELLER_CANCEL', label: '판매자 사정으로 취소(재고·상품 문제)' },
@@ -331,3 +332,66 @@ export const MEMO_TYPE_LABEL: Record<string, string> = {
   SHIP_HOLD: '출고 보류', CLAIM_REFUND: '클레임·환불', SOLD_OUT_AFTER_SALE: '판매 후 품절',
 }
 export const CHANNEL_LABEL: Record<string, string> = { NONE: '해당 없음', PHONE: '전화', CHAT: '채팅', EMAIL: '이메일', QNA: '1:1 문의' }
+
+// 매일 대사(PM-34·78)와 토스 웹훅 현황
+export type ReconcileDiff = { paymentId: number; pgOrderNo: string | null; orderNo: string | null; ourStatus: string | null; pgStatus: string | null;
+  expectedBalance: number; pgBalance: number | null; kind: 'MISMATCH' | 'PG_MISSING' | 'PG_PAID_OURS_NOT' | 'ERROR'; note: string; fresh: boolean }
+export type ReconcileReport = { startedAt: string; finishedAt: string; checked: number; fixed: number; noResponse: number; diffs: ReconcileDiff[] }
+export type ReconcileStatus = { last: ReconcileReport | null; webhooksToday: number; webhooksWaiting: number; webhooksFailed: number }
+export const fetchReconcile = () => getJson<ReconcileStatus>('/api/admin/payments/reconcile')
+export const runReconcile = () => postJson<ReconcileReport>('/api/admin/payments/reconcile/run', {})
+
+// ---------------------------------------------------------------- 직접 송금·추가 환불·판매 후 품절·신청 없는 반품
+// (RefundTransferController.java, RefundExtrasController.java)
+export type TransferRow = {
+  refundNo: string
+  orderNo: string
+  refundType: 'CLAIM_REFUND' | 'ADDITIONAL' | 'DELAY_COMPENSATION'
+  originalRefundNo: string | null
+  amount: number
+  status: string                // ACCOUNT_WAIT / EXECUTE_WAIT / EXECUTING / COMPLETED
+  requestedAt: string | null
+  requestCount: number
+  bank: string | null
+  accountMasked: string | null
+  holderResult: string | null   // MATCHED / MISMATCHED
+  approvedBy: string | null
+  executedBy: string | null
+  referenceNo: string | null
+  transferredAt: string | null
+  dueDate: string | null
+  delayDays: number
+}
+export const fetchTransfers = () => getJson<TransferRow[]>('/api/admin/refund-transfers')
+export const approveTransfer = (refundNo: string) => postJson<{ message: string }>(`/api/admin/refund-transfers/${enc(refundNo)}/approve`, {})
+export const executeTransfer = (refundNo: string, referenceNo: string) =>
+  postJson<{ message: string }>(`/api/admin/refund-transfers/${enc(refundNo)}/execute`, { referenceNo })
+export const convertToTransfer = (refundNo: string, reason: string) =>
+  postJson<{ refundNo: string; message: string }>(`/api/admin/refund-transfers/${enc(refundNo)}/convert`, { reason })
+
+export type AdditionalPending = { refundNo: string; orderNo: string; claimNo: string | null; originalRefundNo: string; amount: number;
+  proposedBy: string | null; proposedAt: string; reason: string | null }
+export const fetchAdditionalRefunds = () => getJson<AdditionalPending[]>('/api/admin/additional-refunds')
+export const proposeAdditionalRefund = (claimNo: string, claimItemSeq: number, reasonCode: string, amount: number | null, memo: string) =>
+  postJson<{ refundNo: string; message: string }>('/api/admin/additional-refunds', { claimNo, claimItemSeq, reasonCode, amount, memo })
+export const approveAdditionalRefund = (refundNo: string) => postJson<CancelResult>(`/api/admin/additional-refunds/${enc(refundNo)}/approve`, {})
+export const rejectAdditionalRefund = (refundNo: string, reason: string) =>
+  postJson<{ message: string }>(`/api/admin/additional-refunds/${enc(refundNo)}/reject`, { reason })
+
+export type SoldOutCandidate = { orderNo: string; orderItemSeq: number; paidAt: string | null; itemStatus: string }
+export type SoldOutResult = { skuCode: string; requested: number; canceled: CancelResult[]; skipped: string[] }
+export const previewSoldOut = (sku: string) => getJson<SoldOutCandidate[]>(`/api/admin/sold-out-cancel?sku=${enc(sku)}`)
+export const runSoldOut = (skuCode: string, count: number, reason: string) =>
+  postJson<SoldOutResult>('/api/admin/sold-out-cancel', { skuCode, count, reason })
+
+export type Unrequested = { returnShipmentNo: string; carrier: string | null; trackingNo: string | null; receivedAt: string }
+export const fetchUnrequested = () => getJson<Unrequested[]>('/api/admin/unrequested-returns')
+export const registerUnrequested = (carrierCode: string, trackingNo: string) =>
+  postJson<{ returnShipmentNo: string; message: string }>('/api/admin/unrequested-returns', { carrierCode, trackingNo })
+export const linkUnrequested = (returnShipmentNo: string, orderNo: string, seqs: number[], memo: string) =>
+  postJson<{ claimNo: string; message: string }>(`/api/admin/unrequested-returns/${enc(returnShipmentNo)}/link`, { orderNo, seqs, memo })
+
+/** 직접 송금 권한 (서버 AdminPermissions, V41) */
+export const TRANSFER_ROLES = 'refund.transfer'
+export const TRANSFER_APPROVE_ROLES = 'refund.transfer_approve'
+export const JUDGE_PERMISSION = 'claim.judge'

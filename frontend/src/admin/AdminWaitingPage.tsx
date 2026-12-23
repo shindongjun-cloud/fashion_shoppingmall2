@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { ApiError } from '../api/auth'
 import type { Page } from '../api/admin'
 import { cancelShipments, fetchWaiting, pickUp, type BulkResult, type WaitingRow } from '../api/adminOrder'
@@ -9,7 +10,7 @@ import { useAdmin } from './useAdmin'
 import { PaymentCancelDialog } from './PaymentCancelDialog'
 import { CANCEL_ROLES, SHIP_TYPE_LABEL } from '../api/adminOrder'
 
-const SHIP_ROLES = ['SUPER', 'WAREHOUSE']
+const SHIP_ROLES = 'order.ship'
 const STATUS: Record<WaitingRow['shipmentStatus'], string> = { INSTRUCTED: '출고 지시', PICKING: '피킹 중', PACKED: '포장 완료' }
 const ROUND: Record<string, string> = { AM: '오전', PM: '오후' }
 const SORTS = [
@@ -27,7 +28,7 @@ const KEYWORDS: KeywordOption[] = [
 // 줄의 [작업]으로 피킹·포장·송장을 하고, 체크한 출고를 [배송중 처리](택배 집하 → 재고 차감)로 넘겨요
 export default function AdminWaitingPage() {
   const { me } = useAdmin()
-  const canShip = SHIP_ROLES.includes(me?.roleCode ?? '')
+  const canShip = can(me, SHIP_ROLES)
   const [query, setQuery] = useOrderQuery()
   const [data, setData] = useState<Page<WaitingRow> | null>(null)
   const [error, setError] = useState<string[] | null>(null)
@@ -36,7 +37,7 @@ export default function AdminWaitingPage() {
   const [result, setResult] = useState<{ title: string; r: BulkResult } | null>(null)
   const [canceling, setCanceling] = useState(false)
   const [payCancel, setPayCancel] = useState<WaitingRow | null>(null)
-  const canCancel = CANCEL_ROLES.includes(me?.roleCode ?? '')
+  const canCancel = can(me, CANCEL_ROLES)
   const [openNo, setOpenNo] = useState<string | null>(null)   // 작업 펼친 출고
 
   const [reloadKey, setReloadKey] = useState(0)   // 처리 뒤 목록 다시 불러오기

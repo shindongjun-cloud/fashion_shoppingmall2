@@ -54,8 +54,10 @@ export default function CheckoutPage() {
   const shipping = address?.shipping
   const coupon = c?.benefits.coupons.find((x) => x.couponIssueId === couponId && x.usable) ?? null
   const couponDiscount = coupon?.discount ?? 0
-  // 적립금: 10P 단위, 보유·상한(상품 − 쿠폰 − 100원) 안으로 맞춰요
-  const pointCap = c ? Math.max(0, Math.min(c.benefits.pointBalance, Math.floor((c.itemsTotal - couponDiscount - 100) / 10) * 10)) : 0
+  // 적립금: 10P 단위, 보유·상한(상품 − 쿠폰 − 100원, 그리고 (상품 − 쿠폰)의 비율 %) 안으로 맞춰요 (BN-101, 서버와 같은 계산)
+  const pointBase = c ? c.itemsTotal - couponDiscount : 0
+  const pointRule = c ? Math.max(0, Math.floor(Math.min(pointBase - 100, Math.floor(pointBase * c.benefits.pointRate / 100)) / 10) * 10) : 0
+  const pointCap = c ? Math.min(Math.floor(c.benefits.pointBalance / 10) * 10, pointRule) : 0   // 보유도 10P 단위로 내려요
   const pointUse = c && !c.benefits.pointNote ? Math.min(pointCap, Math.floor((Number(pointText) || 0) / 10) * 10) : 0
   const shipCoupon = c?.benefits.shippingCoupons.find((x) => x.couponIssueId === shipCouponId && x.usable) ?? null
   // 배송비 쿠폰은 기본 배송비까지만 (제주·도서산간 추가비는 그대로)
@@ -220,7 +222,8 @@ export default function CheckoutPage() {
               </span>
             </label>
             {c.benefits.pointNote ? <p className="hint small">{c.benefits.pointNote}</p>
-              : Number(pointText) !== pointUse && pointText !== '' && <p className="hint small">10P 단위로, 최대 {pointCap.toLocaleString()}P까지 쓸 수 있어서 {pointUse.toLocaleString()}P를 써요.</p>}
+              : Number(pointText) !== pointUse && pointText !== '' ? <p className="hint small">10P 단위로, 최대 {pointCap.toLocaleString()}P까지 쓸 수 있어서 {pointUse.toLocaleString()}P를 써요.</p>
+              : c.benefits.pointRate < 100 && c.problems.length === 0 && <p className="hint small">이 주문은 상품 금액(쿠폰 할인 뒤)의 {c.benefits.pointRate}%인 최대 {pointRule.toLocaleString()}P까지 쓸 수 있어요.</p>}
           </div>
 
           <h2>결제 수단</h2>

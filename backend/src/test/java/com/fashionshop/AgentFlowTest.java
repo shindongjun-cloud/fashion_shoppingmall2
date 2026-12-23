@@ -151,6 +151,36 @@ class AgentFlowTest extends AdminOrderTestBase {
         assertThat(act.visits()).anyMatch(v -> v.grantId() != null && v.grantId() == grant && v.added()
                 && v.steps().stream().anyMatch(s -> "TOKEN".equals(s.action())) && v.steps().stream().filter(s -> s.staySec() == null).count() == 1);
         assertThat(act.demoRows()).isZero();
+        // 방문 결과: 토큰 없이 검색으로 시작한 방문은 거기서 안 담았지만, 같은 에이전트가 회원 연결로 담아서 "이어서 담음"
+        assertThat(act.visits()).anyMatch(v -> v.grantId() == null && "SEARCH".equals(v.entry()) && "ADDED_LATER".equals(v.outcome()));
+        assertThat(act.visits()).anyMatch(v -> v.grantId() != null && v.grantId() == grant && "ADDED".equals(v.outcome()));
+        var allRow = act.outcomes().get(act.outcomes().size() - 1);
+        assertThat(allRow.entry()).isEqualTo("ALL");
+        assertThat(allRow.visits()).isEqualTo(act.summary().visits());
+        assertThat(allRow.added()).isEqualTo(act.summary().addVisits());   // "이 방문에서 담음" = KPI 담기까지 간 방문
+        assertThat(allRow.added() + allRow.addedLater() + allRow.viewedLeft() + allRow.searchLeft() + allRow.other()).isEqualTo(allRow.visits());
+
+        // 방문 결과 분류를 정해 둔 기록으로 확인 (다른 에이전트, 몇 시간 전)
+        String code2 = register("VIEW_PRODUCT");
+        long client2 = jdbc.queryForObject("SELECT agent_client_id FROM agent_client WHERE client_code = ?", Long.class, code2);
+        String ins = "INSERT INTO agent_request_log (agent_client_id, agent_grant_id, action_type, product_code, sku_code, search_query, status_code, duration_ms, requested_at, created_by)"
+                + " VALUES (?, ?, ?, ?, ?, ?, 200, 5, NOW(3) - INTERVAL ? MINUTE, 'agent-api')";
+        jdbc.update(ins, client2, null, "SEARCH", null, null, "없는코트", 300);    // 검색만 하고 떠남
+        jdbc.update(ins, client2, null, "SEARCH", null, null, "코트", 200);        // 보고 떠남
+        jdbc.update(ins, client2, null, "PRODUCT", pcode, null, null, 199);
+        jdbc.update(ins, client2, null, "PRODUCT", pcode, null, null, 100);       // 상품으로 바로 → 15분 뒤 회원 연결로 담음
+        jdbc.update(ins, client2, grant, "CART_ADD", null, sku, null, 85);        // 장바구니부터, 이 방문에서 담음
+        jdbc.update(ins, client2, null, "TOKEN", null, null, null, 50);           // 토큰만 (기타)
+        var act2 = activity.activity(superA, 7, code2);
+        var oc = act2.outcomes().stream().collect(java.util.stream.Collectors.toMap(com.fashionshop.agent.AgentActivityService.OutcomeRow::entry, o -> o));
+        assertThat(oc.get("SEARCH")).extracting("visits", "searchLeft", "viewedLeft").containsExactly(2L, 1L, 1L);
+        assertThat(oc.get("PRODUCT")).extracting("visits", "addedLater").containsExactly(1L, 1L);
+        assertThat(oc.get("CART")).extracting("visits", "added").containsExactly(1L, 1L);
+        assertThat(oc.get("OTHER")).extracting("visits", "other").containsExactly(1L, 1L);
+        assertThat(oc.get("ALL").visits()).isEqualTo(5);
+        assertThat(act2.leftSearches()).extracting(com.fashionshop.agent.AgentActivityService.SearchRow::query).containsExactly("없는코트");
+        jdbc.update("DELETE FROM agent_request_log WHERE agent_client_id = ?", client2);
+
         assertThatThrownBy(() -> activity.activity(cs, 1, null)).hasMessageContaining("최고 관리자");
         assertThatThrownBy(() -> activity.activity(superA, 90, null)).hasMessageContaining("1일·7일·30일");
         assertThat(loggedInAdmin("SUPER").get("/api/admin/agents/activity?days=7").statusCode()).isEqualTo(200);
@@ -190,6 +220,9 @@ class AgentFlowTest extends AdminOrderTestBase {
 
         // 정지 → 위임 일시 정지(T24), 토큰 거부 / 재개 → 다시 사용
         agents.changeStatus(superA, code, "SUSPEND", "이용 약관 위반 조사");
+        assertThat(jdbc.queryForObject("""
+                SELECT related_target_text FROM member_notification WHERE customer_id = ? AND notification_type = 'NOTIFICATION_TYPE.AGENT_SUSPENDED'""",
+                String.class, m.id())).endsWith("정지").contains(code);
         assertThat(jdbc.queryForObject("SELECT status FROM member_agent_grant WHERE member_id = ?", String.class, m.id())).isEqualTo("AGENT_GRANT_STATUS.PAUSED");
         assertThat(call("GET", "/api/agent/products", k2.apiKey(), null, null).statusCode()).isEqualTo(403);
         agents.changeStatus(superA, code, "RESUME", null);

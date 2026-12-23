@@ -36,13 +36,15 @@ public class MyAccountService {
     private final CryptoService crypto;
     private final PasswordEncoder passwordEncoder;
     private final CustomerAccountService accounts;
+    private final MemberNotifier notifier;
     private final SecureRandom random = new SecureRandom();
 
-    public MyAccountService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder, CustomerAccountService accounts) {
+    public MyAccountService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder, CustomerAccountService accounts, MemberNotifier notifier) {
         this.jdbc = jdbc;
         this.crypto = crypto;
         this.passwordEncoder = passwordEncoder;
         this.accounts = accounts;
+        this.notifier = notifier;
     }
 
     // ================================================================ 비밀번호·휴대폰·이메일
@@ -65,6 +67,7 @@ public class MyAccountService {
         jdbc.sql("""
                 UPDATE session SET status = 'SESSION_STATUS.REVOKED', updated_by = ?
                  WHERE customer_id = ? AND status = 'SESSION_STATUS.ACTIVE' AND session_id <> ?""").params(by, memberId, currentSessionId).update();
+        notifier.record(memberId, "PASSWORD_CHANGED", null, null, "비밀번호 변경", by);
     }
 
     private void checkNewPassword(String next, String oldHash) {
@@ -194,6 +197,7 @@ public class MyAccountService {
         jdbc.sql("UPDATE session SET status = 'SESSION_STATUS.REVOKED', updated_by = ? WHERE customer_id = ? AND status = 'SESSION_STATUS.ACTIVE'")
                 .params(by, memberId).update();
         done(verificationId, by);
+        notifier.record(memberId, "PASSWORD_CHANGED", null, null, "비밀번호 재설정", by);
     }
 
     // ================================================================ 인증 코드 도우미 (가입 코드와 같은 규칙: 10분, 5번 실패 무효, 대기 1개)

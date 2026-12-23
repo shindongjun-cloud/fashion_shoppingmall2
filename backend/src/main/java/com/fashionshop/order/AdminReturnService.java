@@ -45,9 +45,9 @@ import com.fashionshop.order.AdminOrderService.Search;
 public class AdminReturnService {
 
     /** 반품 처리(회수·도착·검수): 최고 관리자·고객센터·물류센터 */
-    static final Set<String> HANDLE_ROLES = Set.of("SUPER", "CS", "WAREHOUSE");
+    static final String HANDLE_ROLES = com.fashionshop.admin.AdminPermissions.CLAIM_HANDLE;
     /** 판정·환불: 돈을 돌려주는 일이라 최고 관리자·고객센터 */
-    static final Set<String> JUDGE_ROLES = AdminPaymentCancelService.CANCEL_ROLES;
+    static final String JUDGE_ROLES = com.fashionshop.admin.AdminPermissions.CLAIM_JUDGE;
     static final int OBJECTION_DAYS = 7;
     static final Map<String, String> GRADE = Map.of(
             "RESELLABLE", "STOCK_GRADE.NORMAL", "SELLER_DEFECT", "STOCK_GRADE.DEFECT",
@@ -104,7 +104,7 @@ public class AdminReturnService {
     public Page<ReturnRow> list(ActiveAdmin admin, String action, String stage, Search s) {
         require(admin, VIEW_ROLES, "주문 관리는 최고 관리자·고객센터·물류센터 역할만 볼 수 있어요");
         String act = "EXCHANGE".equals(action) ? "CLAIM_ITEM_ACTION_TYPE.EXCHANGE" : "CLAIM_ITEM_ACTION_TYPE.RETURN";
-        StringBuilder where = new StringBuilder(" WHERE c.claim_type IN ('CLAIM_TYPE.RETURN_EXCHANGE', 'CLAIM_TYPE.BOUNCE_REFUND') AND EXISTS (SELECT 1 FROM claim_item a WHERE a.claim_id = c.claim_id AND a.item_action_type = ?)");
+        StringBuilder where = new StringBuilder(" WHERE c.claim_type IN ('CLAIM_TYPE.RETURN_EXCHANGE', 'CLAIM_TYPE.BOUNCE_REFUND', 'CLAIM_TYPE.UNREQUESTED_RETURN') AND EXISTS (SELECT 1 FROM claim_item a WHERE a.claim_id = c.claim_id AND a.item_action_type = ?)");
         List<Object> params = new ArrayList<>(List.of(act));
         if (s.from() != null) { where.append(" AND c.requested_at >= ?"); params.add(s.from().atStartOfDay()); }
         if (s.to() != null) { where.append(" AND c.requested_at < ?"); params.add(s.to().plusDays(1).atStartOfDay()); }
@@ -161,7 +161,7 @@ public class AdminReturnService {
                 SELECT stage, COUNT(*) FROM (
                   SELECT (%s) AS stage FROM claim c
                     LEFT JOIN return_shipment rs ON rs.return_shipment_id = (SELECT MAX(ci.return_shipment_id) FROM claim_item ci WHERE ci.claim_id = c.claim_id)
-                   WHERE c.claim_type IN ('CLAIM_TYPE.RETURN_EXCHANGE', 'CLAIM_TYPE.BOUNCE_REFUND') AND EXISTS (SELECT 1 FROM claim_item a WHERE a.claim_id = c.claim_id AND a.item_action_type = ?)
+                   WHERE c.claim_type IN ('CLAIM_TYPE.RETURN_EXCHANGE', 'CLAIM_TYPE.BOUNCE_REFUND', 'CLAIM_TYPE.UNREQUESTED_RETURN') AND EXISTS (SELECT 1 FROM claim_item a WHERE a.claim_id = c.claim_id AND a.item_action_type = ?)
                 ) t GROUP BY stage""".formatted(STAGE)).param(act)
                 .query((rs, i) -> new StageCount(rs.getString(1), rs.getLong(2))).list();
     }
@@ -572,6 +572,7 @@ public class AdminReturnService {
             message = switch (r.result()) {
                 case "DONE" -> step.refund().amount() + "원 환불했어요" + (step.refund().done() ? "(차감 뒤 0원이라 결제 취소 없이 끝났어요)" : "(결제 부분 취소)");
                 case "FAILED" -> "토스가 취소를 거절했어요: " + r.tossMessage() + ". 결제 확인 화면에서 다시 시도할 수 있어요";
+                case "ACCOUNT_WAIT" -> "토스로 바로 취소할 수 없는 결제라 직접 송금으로 환불해요. 고객에게 계좌를 요청했어요(결제 확인 화면 > 직접 송금)";
                 default -> "토스 응답이 없어 결과를 모르는 상태예요. 결제 확인 화면에서 다시 확인해 주세요";
             };
         } else {
@@ -781,7 +782,7 @@ public class AdminReturnService {
     private Locked lock(String claimNo) {
         Map<String, Object> head = jdbc.sql("SELECT claim_id, order_id, claim_type FROM claim WHERE claim_no = ?").param(claimNo).query().listOfRows().stream()
                 .findFirst().orElseThrow(() -> new BusinessRuleException("클레임을 찾을 수 없어요"));
-        if (!List.of("CLAIM_TYPE.RETURN_EXCHANGE", "CLAIM_TYPE.BOUNCE_REFUND").contains(head.get("claim_type"))) throw new BusinessRuleException("반품·교환·반송 클레임이 아니에요");
+        if (!List.of("CLAIM_TYPE.RETURN_EXCHANGE", "CLAIM_TYPE.BOUNCE_REFUND", "CLAIM_TYPE.UNREQUESTED_RETURN").contains(head.get("claim_type"))) throw new BusinessRuleException("반품·교환·반송 클레임이 아니에요");
         long orderId = num(head, "order_id");
         jdbc.sql("SELECT order_id FROM orders WHERE order_id = ? FOR UPDATE").param(orderId).query(Long.class).single();
         Map<String, Object> c = jdbc.sql("SELECT claim_id, claim_no, status FROM claim WHERE claim_id = ? FOR UPDATE").param(head.get("claim_id"))
@@ -822,6 +823,93 @@ public class AdminReturnService {
                 SELECT COUNT(*) FROM shipment_item si JOIN shipment s ON s.shipment_id = si.shipment_id
                  WHERE si.claim_id = ? AND si.claim_item_seq = ? AND s.shipment_type = 'DELIVERY_TYPE.RETURN_BOUNCE' AND s.status <> 'SHIPMENT_STATUS.CANCELED'""")
                 .params(claimId, seq).query(Long.class).single() > 0;
+    }
+
+    // ================================================================ 신청 없는 반품 (DL-65·75·76·82)
+
+    public record Unrequested(String returnShipmentNo, String carrier, String trackingNo, LocalDateTime receivedAt) {
+    }
+
+    /** 주문을 아직 못 찾은 신청 없는 반품 (반품 센터에 온 상자) */
+    @Transactional(readOnly = true)
+    public List<Unrequested> unrequested(ActiveAdmin admin) {
+        require(admin, VIEW_ROLES, "주문 관리는 최고 관리자·고객센터·물류센터 역할만 볼 수 있어요");
+        return jdbc.sql("""
+                SELECT r.return_shipment_no, (SELECT cc.admin_code_name FROM common_code cc WHERE cc.code_id = r.carrier_code), r.tracking_no, r.created_at
+                  FROM return_shipment r WHERE r.return_type = 'RETURN_SHIPMENT_TYPE.UNREQUESTED_RETURN' AND r.order_id IS NULL
+                   AND r.status <> 'RETURN_SHIPMENT_STATUS.CANCELED' ORDER BY r.return_shipment_id""")
+                .query((rs, i) -> new Unrequested(rs.getString(1), rs.getString(2), rs.getString(3), ts(rs.getTimestamp(4)))).list();
+    }
+
+    /** 신청 없이 반품 센터에 온 상자 등록: 주문을 모르면 주문 없이 회수만 만들어요(DL-65). 주문을 찾은 근거는 연결할 때 클레임 내용에 남겨요 */
+    public String registerUnrequested(ActiveAdmin admin, String carrierCode, String trackingNo) {
+        require(admin, HANDLE_ROLES, "반품 처리는 최고 관리자·고객센터·물류센터 역할만 할 수 있어요");
+        String carrier = carrierCode == null || carrierCode.isBlank() ? null : (carrierCode.startsWith("CARRIER.") ? carrierCode : "CARRIER." + carrierCode.strip());
+        String no = trackingNo == null ? "" : trackingNo.strip();
+        if (!no.isEmpty() && !no.matches("[0-9-]{8,30}")) throw new BusinessRuleException("송장번호는 숫자와 - 8~30자예요");
+        String[] out = new String[1];
+        run(admin, "신청 없는 반품을 저장하지 못했어요", by -> out[0] = refunds.insertNumbered("RT", n -> jdbc.sql("""
+                INSERT INTO return_shipment (return_shipment_no, order_id, return_type, pickup_request_type, carrier_code, tracking_no, created_by, updated_by)
+                VALUES (?, NULL, 'RETURN_SHIPMENT_TYPE.UNREQUESTED_RETURN', 'PICKUP_REQUEST_TYPE.CUSTOMER_SEND', ?, ?, ?, ?)""")
+                .params(n, no.isEmpty() ? null : carrier, no.isEmpty() ? null : no, by, by).update()));
+        return out[0];
+    }
+
+    /**
+     * 주문 연결 → 클레임(신청 없는 반품, 신청자·채널 = 시스템, 신청 일시 = 상자를 받은 때) → 회수 "수거 완료" → 반품 센터 도착 처리까지 (DL-82).
+     * 그 뒤는 보통 반품처럼 검수·판정·환불. 반품 배송비는 고객이 이미 냈으니 빼지 않아요
+     */
+    public String linkUnrequested(ActiveAdmin admin, String returnShipmentNo, String orderNo, List<Integer> seqs, String memo) {
+        require(admin, HANDLE_ROLES, "반품 처리는 최고 관리자·고객센터·물류센터 역할만 할 수 있어요");
+        String note = memo == null ? "" : memo.strip();
+        if (note.isEmpty()) throw new BusinessRuleException("주문을 찾은 근거(보낸 사람·동봉 메모 등)를 적어 주세요");
+        if (seqs == null || seqs.isEmpty()) throw new BusinessRuleException("돌아온 상품을 골라 주세요");
+        String[] claimNo = new String[1];
+        run(admin, "주문 연결을 저장하지 못했어요", by -> {
+            long orderId = jdbc.sql("SELECT order_id FROM orders WHERE order_no = ? FOR UPDATE").param(orderNo == null ? "" : orderNo.strip())
+                    .query(Long.class).optional().orElseThrow(() -> new BusinessRuleException("주문을 찾을 수 없어요"));
+            Map<String, Object> rs = jdbc.sql("""
+                    SELECT return_shipment_id, order_id, status, created_at FROM return_shipment
+                     WHERE return_shipment_no = ? AND return_type = 'RETURN_SHIPMENT_TYPE.UNREQUESTED_RETURN' FOR UPDATE""")
+                    .param(returnShipmentNo).query().listOfRows().stream().findFirst().orElseThrow(() -> new BusinessRuleException("신청 없는 반품을 찾을 수 없어요"));
+            if (rs.get("order_id") != null) throw new BusinessRuleException("이미 주문에 연결했어요 (DL-76)");
+            long rsId = num(rs, "return_shipment_id");
+            List<Integer> distinct = seqs.stream().distinct().toList();
+            List<Map<String, Object>> items = jdbc.sql("SELECT order_item_seq, status, payment_amount FROM order_item WHERE order_id = ? AND order_item_seq IN (%s)"
+                    .formatted(AdminPaymentCancelService.in(distinct))).param(orderId).query().listOfRows();
+            if (items.size() != distinct.size()) throw new BusinessRuleException("이 주문에 없는 상품이 있어요");
+            for (var i : items) {
+                if (!List.of("ORDER_ITEM_STATUS.DELIVERED", "ORDER_ITEM_STATUS.SHIPPED").contains(i.get("status"))) {
+                    throw new BusinessRuleException(i.get("order_item_seq") + "번 상품은 배송된 상품이 아니에요(구매 확정·취소·반품된 상품은 연결할 수 없어요)");
+                }
+            }
+            long active = jdbc.sql("""
+                    SELECT COUNT(*) FROM claim_item WHERE order_id = ? AND order_item_seq IN (%s)
+                       AND status NOT IN ('CLAIM_ITEM_STATUS.REFUNDED', 'CLAIM_ITEM_STATUS.EXCHANGED', 'CLAIM_ITEM_STATUS.WITHDRAWN', 'CLAIM_ITEM_STATUS.SENT_BACK')"""
+                    .formatted(AdminPaymentCancelService.in(distinct))).param(orderId).query(Long.class).single();
+            if (active > 0) throw new BusinessRuleException("진행 중인 교환·반품이 있는 상품이에요. 그 클레임에서 처리해 주세요 (DL-81)");
+            jdbc.sql("UPDATE return_shipment SET order_id = ?, updated_by = ? WHERE return_shipment_id = ?").params(orderId, by, rsId).update();
+            long reasonId = jdbc.sql("SELECT claim_reason_id FROM claim_reason WHERE claim_reason_code = 'UNREQUESTED_RETURN'").query(Long.class).single();
+            long total = items.stream().mapToLong(i -> num(i, "payment_amount")).sum();
+            claimNo[0] = refunds.insertNumbered("C", n -> jdbc.sql("""
+                    INSERT INTO claim (claim_no, order_id, claim_type, requester_type, channel_type, request_detail, quoted_refund_amount, requested_at, created_by, updated_by)
+                    VALUES (?, ?, 'CLAIM_TYPE.UNREQUESTED_RETURN', 'CLAIM_REQUESTER_TYPE.SYSTEM', 'CLAIM_CHANNEL_TYPE.SYSTEM', ?, ?, ?, ?, ?)""")
+                    .params(n, orderId, ClaimService.cut("신청 없는 반품 " + returnShipmentNo + ": " + note, 1000), total, rs.get("created_at"), by, by).update());
+            long claimId = jdbc.sql("SELECT claim_id FROM claim WHERE claim_no = ?").param(claimNo[0]).query(Long.class).single();
+            for (var i : items) {
+                jdbc.sql("""
+                        INSERT INTO claim_item (claim_id, claim_item_seq, order_id, order_item_seq, item_action_type, request_reason_id, return_shipment_id,
+                                                quoted_item_refund_amount, refundable_amount, created_by, updated_by)
+                        VALUES (?, 0, ?, ?, 'CLAIM_ITEM_ACTION_TYPE.RETURN', ?, ?, ?, ?, ?, ?)""")
+                        .params(claimId, orderId, i.get("order_item_seq"), reasonId, rsId, i.get("payment_amount"), i.get("payment_amount"), by, by).update();
+            }
+            session.set(DbSession.CLAIM_REASON, "신청 없는 반품: 주문 연결");
+            jdbc.sql("UPDATE claim_item SET status = 'CLAIM_ITEM_STATUS.PICKUP_WAIT', updated_by = ? WHERE claim_id = ?").params(by, claimId).update();
+            jdbc.sql("UPDATE return_shipment SET status = 'RETURN_SHIPMENT_STATUS.PICKED_UP', updated_by = ? WHERE return_shipment_id = ?").params(by, rsId).update();
+            setClaimStatus(claimId, "CLAIM_STATUS.COLLECTING", by, "신청 없는 반품: 받은 상자");
+        });
+        arrive(admin, claimNo[0]);
+        return claimNo[0];
     }
 
     private void setClaimStatus(long claimId, String status, String by, String reason) {

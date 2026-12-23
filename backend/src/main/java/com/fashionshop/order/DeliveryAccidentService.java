@@ -37,7 +37,7 @@ import com.fashionshop.common.error.BusinessRuleException;
 public class DeliveryAccidentService {
 
     /** 분실·반송 확정, 재발송·환불: 돈·재고를 움직여서 최고 관리자·고객센터 */
-    static final Set<String> ROLES = AdminPaymentCancelService.CANCEL_ROLES;
+    static final String ROLES = AdminPaymentCancelService.CANCEL_ROLES;
     static final Map<String, String> BOUNCE_REASONS = Map.of(
             "REFUSED", "수취 거부", "UNKNOWN_ADDRESS", "주소 불명", "LONG_ABSENCE", "장기 부재");
 

@@ -1,8 +1,8 @@
 // 통계·탈퇴 회원 API (backend/.../stats/AdminStatsController.java) — 읽기 전용
 import { getJson } from './admin'
 
-export const STATS_ROLES = ['SUPER', 'FINANCE', 'MARKETING', 'PRODUCT_MD']
-export const WITHDRAWAL_ROLES = ['SUPER', 'CS']
+export const STATS_ROLES = 'stats.view'   // 권한 코드 (DB 역할 권한)
+export const WITHDRAWAL_ROLES = 'withdrawal.view'   // 권한 코드 (DB 역할 권한)
 
 export type Daily = { date: string; paid: number; refunded: number; net: number; orders: number }
 export type RankRow = { rank: number; productCode: string; productName: string; option: string; quantity: number; amount: number }

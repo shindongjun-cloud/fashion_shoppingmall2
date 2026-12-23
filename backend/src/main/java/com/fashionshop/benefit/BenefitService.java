@@ -29,6 +29,8 @@ public class BenefitService {
     public static final long POINT_MIN_HOLD = 1_000;                     // 1,000P 이상 있어야 사용
     public static final long POINT_UNIT = 10;                            // 10P 단위
     public static final long MIN_PAY = 100;                              // 포인트 상한 = 상품 − 쿠폰 − 100원 (BN-101)
+    /** 주문당 사용 비율 상한 % (공통 코드 POINT_SETTING.USE_MAX_RATE, V43). 코드가 없거나 값이 이상하면 처음 값 30% */
+    public static final int POINT_RATE_DEFAULT = 30;
 
     private final JdbcClient jdbc;
 
@@ -50,7 +52,22 @@ public class BenefitService {
     }
 
     /** coupons = 주문 쿠폰, shippingCoupons = 배송비 쿠폰 (주문마다 종류별 1장, BN-50) */
-    public record CheckoutBenefits(List<CouponOption> coupons, List<CouponOption> shippingCoupons, long pointBalance, long pointMax, String pointNote) {
+    /** pointMax = 쿠폰 없이 계산한 상한, pointRate = 주문당 사용 비율 상한 %(화면이 쿠폰을 고르면 다시 계산해요) */
+    public record CheckoutBenefits(List<CouponOption> coupons, List<CouponOption> shippingCoupons, long pointBalance, long pointMax, int pointRate,
+                                   String pointNote) {
+    }
+
+    /** 주문당 사용 비율 상한 % (1~100). 관리자가 기준 정보에서 바꿔요 */
+    public int pointRate() {
+        Integer v = jdbc.sql("SELECT MAX(CAST(setting_value AS SIGNED)) FROM common_code WHERE code_id = 'POINT_SETTING.USE_MAX_RATE'")
+                .query(Integer.class).optional().orElse(null);
+        return v == null || v < 1 || v > 100 ? POINT_RATE_DEFAULT : v;
+    }
+
+    /** 이 주문에서 쓸 수 있는 적립금 상한 (보유 제외). base = 상품 − 쿠폰. min(base − 100원, base × 비율), 10P 단위로 내림 (BN-101) */
+    public static long pointCap(long base, int rate) {
+        long byRate = base * rate / 100;
+        return Math.max(0, Math.min(base - MIN_PAY, byRate) / POINT_UNIT * POINT_UNIT);
     }
 
     static final String ORDER_KIND = "COUPON_KIND_TYPE.ORDER";
@@ -76,9 +93,10 @@ public class BenefitService {
                 SELECT IFNULL(SUM(a.allocated_amount - a.restored_amount), 0) FROM point_usage_allocation a
                   JOIN point_ledger l ON l.point_ledger_id = a.point_ledger_id JOIN orders o ON o.order_id = l.order_id
                  WHERE o.customer_id = ? AND l.tx_type = 'POINT_TX_TYPE.USE' AND """ + " " + REPLACEABLE).param(memberId).query(Long.class).single();
-        long max = Math.max(0, (items - MIN_PAY) / POINT_UNIT * POINT_UNIT);
+        int rate = pointRate();
+        long max = pointCap(items, rate);
         String note = balance < POINT_MIN_HOLD ? "적립금은 " + String.format("%,d", POINT_MIN_HOLD) + "P 이상 있을 때부터 쓸 수 있어요" : null;
-        return new CheckoutBenefits(coupons, shipping, balance, Math.min(max, balance / POINT_UNIT * POINT_UNIT), note);
+        return new CheckoutBenefits(coupons, shipping, balance, Math.min(max, balance / POINT_UNIT * POINT_UNIT), rate, note);
     }
 
     /** 새 주문을 만들면 "새 주문으로 대체"로 닫히는 결제 대기 주문 (o = orders) */
@@ -230,6 +248,9 @@ public class BenefitService {
             for (int i = 0; i < n; i++) base[i] = units.get(i).price() - couponAlloc[i];
             long baseTotal = java.util.Arrays.stream(base).sum();
             if (pointUse > baseTotal - MIN_PAY) throw new BusinessRuleException(String.format("적립금은 상품 금액에서 쿠폰을 빼고 %,d원을 남긴 만큼까지 쓸 수 있어요", MIN_PAY));
+            int rate = pointRate();
+            long cap = pointCap(baseTotal, rate);
+            if (pointUse > cap) throw new BusinessRuleException(String.format("적립금은 한 주문에 상품 금액(쿠폰 뺀 뒤)의 %d%%인 %,dP까지 쓸 수 있어요", rate, cap));
             boolean[] all = new boolean[n];
             java.util.Arrays.fill(all, true);
             spread(pointUse, base, all, pointAlloc);
@@ -555,7 +576,7 @@ public class BenefitService {
     public record MyCoupon(long couponIssueId, String name, String condition, String status, LocalDateTime expiresAt) {
     }
 
-    public record MyBenefits(long balance, long pending, long expiringSoon, List<PointLine> ledger, List<MyCoupon> coupons) {
+    public record MyBenefits(long balance, long pending, long expiringSoon, List<PointLine> ledger, List<MyCoupon> coupons, int pointRate) {
     }
 
     @Transactional(readOnly = true)
@@ -581,7 +602,7 @@ public class BenefitService {
             String st = (String) r.get("status");
             coupons.add(new MyCoupon(num(r, "coupon_issue_id"), (String) r.get("coupon_name"), condition(r), st.substring(st.indexOf('.') + 1), ts(r.get("expires_at"))));
         }
-        return new MyBenefits(b.isEmpty() ? 0 : num(b, "balance_point"), b.isEmpty() ? 0 : num(b, "pending_point"), soon, ledger, coupons);
+        return new MyBenefits(b.isEmpty() ? 0 : num(b, "balance_point"), b.isEmpty() ? 0 : num(b, "pending_point"), soon, ledger, coupons, pointRate());
     }
 
     // ================================================================ 정기 작업: 소멸·만료

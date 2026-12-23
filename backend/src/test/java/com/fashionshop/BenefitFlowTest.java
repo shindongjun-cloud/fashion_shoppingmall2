@@ -134,6 +134,43 @@ class BenefitFlowTest extends AdminOrderTestBase {
         assertThat(jdbc.queryForObject("SELECT SUM(change_point) FROM point_ledger WHERE member_id = ?", Long.class, m.id())).isEqualTo(5000);
     }
 
+    @Autowired com.fashionshop.master.MasterDataService master;
+
+    @Test
+    void 적립금은_한_주문에_쿠폰_뺀_상품_금액의_30퍼센트까지() throws Exception {
+        Member m = member();
+        benefits.grant(cs, m.id(), 20000, "COMPENSATION", "보상");
+        long coupon = giveCoupon(m.id());
+
+        // 58,000원: 주문서 상한 = 58,000 × 30% = 17,400P (보유 20,000P보다 작아요)
+        m.b().post("/api/cart/items", "{\"skuCode\":\"" + sku + "\",\"quantity\":2}");
+        String checkout = m.b().get("/api/checkout").body();
+        assertThat(checkout).contains("\"pointMax\":17400").contains("\"pointRate\":30");
+
+        // 쿠폰 3,000원을 쓰면 (58,000 − 3,000) × 30% = 16,500P까지. 10P만 넘어도 거절
+        var over = m.b().post("/api/orders", "{\"requestKey\":\"" + UUID.randomUUID() + "\",\"addressSeq\":1,\"purchaseTermsId\":"
+                + field(checkout, "termsId") + ",\"purchaseAgreed\":true,\"expectedAmount\":38490,\"couponIssueId\":" + coupon + ",\"pointUse\":16510}");
+        assertThat(over.statusCode()).isNotEqualTo(200);
+        assertThat(over.body()).contains("30%").contains("16,500P");
+        // 딱 상한이면 통과: 58,000 − 3,000 − 16,500 = 38,500원
+        String no = orderWith(m, 0, coupon, 16500, 38500, false);
+        assertThat(jdbc.queryForObject("SELECT point_used_amount FROM orders WHERE order_no = ?", Long.class, no)).isEqualTo(16500L);
+        assertThat(m.b().post("/api/orders/" + no + "/abandon", "{}").statusCode()).isEqualTo(200);
+
+        // 기준 정보 화면: 1~100만 받아요
+        var form = (java.util.function.Function<String, com.fashionshop.master.MasterDataService.CodeForm>) v ->
+                new com.fashionshop.master.MasterDataService.CodeForm("USE_MAX_RATE", "주문당 사용 비율 상한(%)", null, null, 10, v, "시험");
+        assertThatThrownBy(() -> master.saveCode(superA, "POINT_SETTING", form.apply("101"))).hasMessageContaining("1~100");
+        assertThatThrownBy(() -> master.saveCode(superA, "POINT_SETTING", form.apply("0"))).hasMessageContaining("1~100");
+        try {
+            // 100%로 바꾸면 예전 규칙(상품 − 100원)만 남아요 → 보유 20,000P 전부
+            master.saveCode(superA, "POINT_SETTING", form.apply("100"));
+            assertThat(m.b().get("/api/checkout").body()).contains("\"pointMax\":20000").contains("\"pointRate\":100");
+        } finally {
+            master.saveCode(superA, "POINT_SETTING", form.apply("30"));
+        }
+    }
+
     @Test
     void 결제_전_취소_환원과_소멸() throws Exception {
         Member m = member();

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { Link, useOutletContext, useSearchParams } from 'react-router'
 import { ApiError } from '../api/auth'
 import {
@@ -30,7 +31,7 @@ export default function AdminProductsPage() {
   const [cats, setCats] = useState<CategoryNode[]>([])
   const [error, setError] = useState<string[] | null>(null)
   const key = params.toString()
-  const canEdit = !!me && PRODUCT_EDIT_ROLES.includes(me.roleCode)
+  const canEdit = can(me, PRODUCT_EDIT_ROLES)
 
   useEffect(() => { fetchMasters().then((m) => setCats(m.categories), () => {}) }, [])
   useEffect(() => {

@@ -27,11 +27,11 @@ import com.fashionshop.inventory.AdminInventoryService;
 @Service
 public class PurchaseOrderService {
 
-    static final Set<String> VIEW_ROLES = PartnerService.VIEW_ROLES;
+    static final String VIEW_ROLES = PartnerService.VIEW_ROLES;
     /** 발주서 만들기·확정·마감·취소 (사는 쪽) */
-    static final Set<String> ORDER_ROLES = Set.of("SUPER", "PRODUCT_MD");
+    static final String ORDER_ROLES = com.fashionshop.admin.AdminPermissions.PURCHASE_ORDER;
     /** 입고 처리 (받는 쪽) */
-    static final Set<String> RECEIVE_ROLES = Set.of("SUPER", "WAREHOUSE");
+    static final String RECEIVE_ROLES = com.fashionshop.admin.AdminPermissions.PURCHASE_RECEIVE;
     static final int MAX_QTY = 10_000;
 
     private final JdbcClient jdbc;
@@ -302,7 +302,7 @@ public class PurchaseOrderService {
     /** 확정 뒤 입고 예정일이 바뀌면 사유가 꼭 있어야 해요 */
     @Transactional
     public void changeExpectedDate(ActiveAdmin admin, String no, int seq, LocalDate date, String reason) {
-        PartnerService.require(admin, Set.of("SUPER", "PRODUCT_MD", "WAREHOUSE"), "입고 예정일은 최고 관리자·상품 MD·물류센터 역할만 바꿀 수 있어요");
+        if (admin == null || !(admin.can(ORDER_ROLES) || admin.can(RECEIVE_ROLES))) throw new BusinessRuleException("입고 예정일은 최고 관리자·상품 MD·물류센터 역할만 바꿀 수 있어요");   // 발주 또는 입고 권한
         long id = lock(no, Set.of("CONFIRMED", "PARTIAL_RECEIVED"), "확정했고 아직 다 들어오지 않은 발주만 날짜를 바꿀 수 있어요");
         String why = reason == null ? "" : reason.strip();
         if (why.isEmpty()) throw new BusinessRuleException("입고 예정일을 바꾸는 사유를 적어 주세요 (예: 원단 입고 지연)");

@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
+import { can } from '../api/admin'
 import { useOutletContext } from 'react-router'
 import { ApiError } from '../api/auth'
 import {
@@ -30,7 +31,7 @@ const STATE_CLASS: Record<string, string> = {
 // 흐름: 작성 중 → (50% 초과면 승인 요청 → 다른 관리자 승인) → 확정. 확정 뒤에는 조건을 못 고치고 조기 종료만 돼요
 export default function AdminPromotionsPage() {
   const { me } = useOutletContext<AdminCtx>()
-  const canEdit = !!me && PROMOTION_EDIT_ROLES.includes(me.roleCode)
+  const canEdit = can(me, PROMOTION_EDIT_ROLES)
   const [rows, setRows] = useState<PromotionRow[]>([])
   const [open, setOpen] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)

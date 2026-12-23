@@ -49,6 +49,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/me").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.GET, "/api/me/withdrawal").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/me/withdrawal", "/api/me/withdrawal/cancel").hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.GET, "/api/me/refund-accounts").hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.POST, "/api/me/refund-accounts/*").hasRole("CUSTOMER")
                 // 장바구니: 비회원 미리보기만 공개, 나머지는 회원
                 .requestMatchers(HttpMethod.POST, "/api/cart/preview").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/cart").hasRole("CUSTOMER")
@@ -73,6 +75,18 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/admin/customers", "/api/admin/privacy-logs").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/admin/staff").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/staff/*/unlock", "/api/admin/staff/*/reissue").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/admin/roles").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/admin/payments/reconcile").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/admin/payments/reconcile/run").hasRole("ADMIN")
+                .requestMatchers("/api/admin/master/**").hasRole("ADMIN")   // 기준 정보 (서비스에서 최고 관리자만)
+                .requestMatchers(HttpMethod.GET, "/api/admin/refund-transfers").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/admin/refund-transfers/*/approve", "/api/admin/refund-transfers/*/execute",
+                        "/api/admin/refund-transfers/*/convert").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/admin/additional-refunds", "/api/admin/sold-out-cancel", "/api/admin/unrequested-returns").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/admin/additional-refunds", "/api/admin/additional-refunds/*/approve", "/api/admin/additional-refunds/*/reject",
+                        "/api/admin/sold-out-cancel", "/api/admin/unrequested-returns", "/api/admin/unrequested-returns/*/link").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/payments/toss/webhook").permitAll()   // 토스 서버가 불러요. 내용은 믿지 않고 토스에 다시 물어 반영
+                .requestMatchers(HttpMethod.POST, "/api/admin/roles/*/permissions/*", "/api/admin/roles/*/status").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/customers/*/privacy").hasRole("ADMIN")
                 // 관리자 주문 관리: 역할(보기·출고)은 AdminOrderService가 다시 확인해요
                 .requestMatchers(HttpMethod.GET, "/api/admin/orders/dashboard", "/api/admin/orders/prepare", "/api/admin/orders/waiting").hasRole("ADMIN")
@@ -151,6 +165,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/me/agents").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/me/agents/*/revoke").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.GET, "/api/admin/agents", "/api/admin/agents/cart-stats", "/api/admin/agents/activity").hasRole("ADMIN")
+                // 데이터 점검 카드 (최고 관리자인지는 서비스가 확인)
+                .requestMatchers(HttpMethod.GET, "/api/admin/integrity").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/admin/integrity/run").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/admin/agents", "/api/admin/agents/*/approve", "/api/admin/agents/*/keys", "/api/admin/agents/*/keys/revoke",
                         "/api/admin/agents/*/level", "/api/admin/agents/*/status").hasRole("ADMIN")
                 // AI 에이전트 체험 (데모 전용, 꺼져 있으면 DemoAgentPlayground가 404)
@@ -162,7 +179,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/robots.txt", "/sitemap.xml").permitAll()
                 .requestMatchers("/error").permitAll()   // 404 같은 오류 응답이 403으로 바뀌지 않게
                 .anyRequest().denyAll())
-            .csrf(c -> c.spa().ignoringRequestMatchers("/api/agent/**"))   // 에이전트 API는 브라우저가 아니라 서버가 키로 불러요
+            .csrf(c -> c.spa().ignoringRequestMatchers("/api/agent/**", "/api/payments/toss/webhook"))   // 에이전트 API·토스 웹훅은 브라우저가 아니라 서버가 불러요
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .addFilterBefore(new CustomerAuthFilter(sessions, secureCookie,
                     t -> guestOrders.check(t).map(g -> new long[] { g.guestId(), g.sessionId() })), UsernamePasswordAuthenticationFilter.class)
