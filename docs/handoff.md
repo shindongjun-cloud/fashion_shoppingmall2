@@ -8,9 +8,9 @@ Claude는 `CLAUDE.md`(자동으로 읽힘) → 이 파일 순서로 읽어요.
 
 1. `git pull origin2 main` (저장소 `projects/my-shop`)
 2. `.env`가 저장소 맨 위에 있는지 확인(USB). 값은 보지 말고 키 이름만: 아래 ".env" 절
-3. 데모 DB 새로 만들기(1년 매출·발주 기록, 약 17분): 지울 DB가 있으면 먼저 백업 → `docker compose down -v` → `docker compose up -d` → `cd backend && ./gradlew bootRun --args='--spring.profiles.active=demo'` (8080이 쓰이고 있으면 `--server.port=8081`). 로그 끝 `[데모 운영 기록] 끝`까지 기다려요
-4. `cd frontend && npm install && npm run dev` (8081이면 `BACKEND_PORT=8081 npm run dev`) → 관리자 `/admin/login`(admin1@example.com + `DEMO_ADMIN_PASSWORD` + 화면 인증번호)
-5. 화면 점검: `cd scripts/qa && npm install` 한 번 → `node full-check.mjs out 5173` → 오류는 로그인 전 401 6개뿐이어야 해요 (`scripts/qa/README.md`)
+3. `docker compose up -d`(MySQL + 데모 메일함) → `cd backend && ./gradlew bootRun --args='--spring.profiles.active=demo'` (8080이 쓰이고 있으면 `--server.port=8081`). 집 DB가 이미 있으면 그대로 켜면 돼요(Flyway가 새 마이그레이션을 더하고, 마지막 활동 뒤 빈 날을 채워요). **DB를 새로 만들 때만**(상품·사진이 바뀌었거나 DB가 없을 때): 백업 → `docker compose down -v` → 위 순서, 약 17분, 로그 끝 `[데모 운영 기록] 끝`까지 기다려요
+4. `cd frontend && npm install && npm run dev` (8081이면 `BACKEND_PORT=8081 npm run dev`) → 관리자 `/admin/login`(admin1@example.com + `DEMO_ADMIN_PASSWORD` + 데모 메일함 http://localhost:8025 으로 온 인증번호. 화면에는 번호가 안 나와요)
+5. 화면 점검: `cd scripts/qa && npm install` 한 번 → `node full-check.mjs out 5173` → 화면 67개, 오류는 로그인 전 `/api/me` 401 7개뿐이어야 해요 (`scripts/qa/README.md`)
 
 필요한 프로그램: Docker Desktop, JDK(corretto, `JAVA_HOME`), Node, Edge. Claude 메모리는 PC마다 따로라 규칙은 CLAUDE.md, 진행 상황은 이 파일·worklog를 봐요.
 
