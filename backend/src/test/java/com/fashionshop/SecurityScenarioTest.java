@@ -388,4 +388,78 @@ class SecurityScenarioTest extends AdminOrderTestBase {
         assertThatThrownBy(() -> com.fashionshop.customer.SmtpMailerGuard.check("127.0.0.1", "https://shop.example.com"))
                 .hasMessageContaining("데모 메일함");
     }
+
+    @Test
+    void https로_배포하면서_쿠키_Secure를_끄면_서버가_켜지지_않고_XSRF_쿠키는_https_요청에_Secure가_붙는다() throws Exception {
+        // 3차 점검 9번 권고: 운영(https)에서 쿠키 Secure
+        com.fashionshop.common.security.CookieSecureGuard.check(false, "");                       // 내 PC
+        com.fashionshop.common.security.CookieSecureGuard.check(false, "http://localhost:5173");
+        com.fashionshop.common.security.CookieSecureGuard.check(true, "https://shop.example.com");
+        assertThatThrownBy(() -> com.fashionshop.common.security.CookieSecureGuard.check(false, "https://shop.example.com"))
+                .hasMessageContaining("SHOP_COOKIE_SECURE");
+        // 믿는 프록시(여기서는 127.0.0.1)가 "https로 왔어요"라고 알려 주면 XSRF-TOKEN 쿠키에 Secure가 붙어요. http면 안 붙어요
+        var http = java.net.http.HttpClient.newHttpClient();
+        java.util.function.Function<String, String> xsrf = proto -> {
+            try {
+                var b = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + "/api/csrf"));
+                if (proto != null) b.header("X-Forwarded-Proto", proto);
+                return http.send(b.build(), java.net.http.HttpResponse.BodyHandlers.ofString()).headers().allValues("set-cookie").stream()
+                        .filter(c -> c.startsWith("XSRF-TOKEN=")).findFirst().orElse("");
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        assertThat(xsrf.apply("https")).startsWith("XSRF-TOKEN=").containsIgnoringCase("; Secure");
+        assertThat(xsrf.apply(null)).startsWith("XSRF-TOKEN=").doesNotContainIgnoringCase("secure");
+    }
+
+    @Test
+    void 같은_주문의_결제_승인이_동시에_여러_번_와도_토스는_한_번만_부르고_쿠폰은_한_번만_쓴다() throws Exception {
+        // 3차 점검 7번 권고: "동일 주문 결제 2회"를 동시에
+        Member m = member();
+        long coupon = giveCoupon(m.id());
+        m.b().post("/api/cart/items", "{\"skuCode\":\"" + sku + "\",\"quantity\":2}");   // 58,000 − 3,000 = 55,000
+        var created = m.b().post("/api/orders", orderBody(termsId(m), 55000, coupon, 0));
+        assertThat(created.statusCode()).as(created.body()).isEqualTo(200);
+        String orderNo = field(created.body(), "orderNo");
+        String pg = field(m.b().post("/api/orders/" + orderNo + "/payment", "{\"method\":\"CARD\",\"termsAgreed\":true}").body(), "pgOrderNo");
+        String paymentKey = "pk-" + UUID.randomUUID();
+        List<String> results = together(4, () -> m.b().post("/api/payments/confirm",
+                "{\"paymentKey\":\"" + paymentKey + "\",\"orderId\":\"" + pg + "\",\"amount\":55000}").body());
+        assertThat(results).as(results.toString()).anyMatch(r -> r.contains("\"result\":\"PAID\""));
+        assertThat(toss.confirmCalls.get()).as(results.toString()).isEqualTo(1);
+        assertThat(status(orderNo)).isEqualTo("ORDER_STATUS.PAID");
+        assertThat(jdbc.queryForObject("SELECT status FROM coupon_issue WHERE coupon_issue_id = ?", String.class, coupon)).isEqualTo("COUPON_ISSUE_STATUS.USED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM order_coupon_use WHERE coupon_issue_id = ? AND status = 'COUPON_USE_STATUS.USED'", Long.class, coupon))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void 배송_완료된_구매자도_이미지가_아닌_파일은_리뷰_반품_사진으로_못_올린다() throws Exception {
+        // 3차 점검 10번: 밖에서는 배송 완료 주문이 없어 확인 못 한 부분 → 실제 구매자 경로로
+        String no = pickedUp(1);
+        Member m = lastMember;
+        assertThat(shipping.deliver(wh, List.of(deliveryNo(no)), "DOOR", "문 앞 배송").failed()).isEmpty();
+        String code = jdbc.queryForObject("SELECT p.product_code FROM sku k JOIN product p USING (product_id) WHERE k.sku_code = ?", String.class, sku);
+        String form = "{\"orderNo\":\"" + no + "\",\"productCode\":\"" + code + "\",\"rating\":5,\"sizeFeel\":\"TRUE_TO_SIZE\",\"content\":\"핏이 예쁘고 두께도 적당해요\"}";
+        java.util.Map<String, byte[]> fakes = new java.util.LinkedHashMap<>();
+        fakes.put("x.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"><script>alert(1)</script></svg>".getBytes());
+        fakes.put("shell.php", "<?php echo 'x'; ?>".getBytes());
+        fakes.put("page.jpg", "<html><script>alert(1)</script></html>".getBytes());   // 이름만 jpg
+        fakes.put("anim.gif", "GIF89a\u0001\u0000\u0001\u0000".getBytes());           // 허용 안 하는 형식
+        fakes.put("half.jpg", new byte[] { (byte) 0xFF, (byte) 0xD8 });                    // 머리가 덜 맞음
+        String claimForm = "{\"type\":\"RETURN\",\"items\":[{\"seq\":1}],\"reasonCode\":\"DEFECT\",\"detail\":\"불량\",\"pickupPlace\":\"DOOR\"}";
+        for (var f : fakes.entrySet()) {
+            var r = m.b().postFile("/api/me/reviews", "form", form, "photos", f.getKey(), f.getValue());
+            assertThat(r.statusCode()).as(f.getKey() + " " + r.body()).isBetween(400, 499);
+            assertThat(r.body()).as(f.getKey()).contains("JPG·PNG·WEBP");
+            var c = m.b().postFile("/api/orders/" + no + "/claims", "form", claimForm, "photos", f.getKey(), f.getValue());
+            assertThat(c.statusCode()).as("반품 " + f.getKey() + " " + c.body()).isBetween(400, 499);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review r JOIN orders o USING (order_id) WHERE o.order_no = ?", Long.class, no)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM claim c JOIN orders o USING (order_id) WHERE o.order_no = ?", Long.class, no)).isZero();
+        // 진짜 JPEG는 받아요 (검사가 모두 막아 버리는 게 아님을 확인)
+        var ok = m.b().postFile("/api/me/reviews", "form", form, "photos", "real.jpg", JPEG);
+        assertThat(ok.statusCode()).as(ok.body()).isEqualTo(200);
+    }
 }

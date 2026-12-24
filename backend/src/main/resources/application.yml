@@ -46,6 +46,10 @@ shop:
   # 검색엔진 안내(robots.txt·sitemap.xml)에 쓸 사이트 주소(예: https://shop.example.com). 비우면 요청 주소를 써요
   seo:
     public-base-url: ${SHOP_PUBLIC_BASE_URL:}
+  # 로그인 쿠키에 Secure(https에서만 보냄)를 붙일지. 내 PC(http)는 false, https로 배포하면 꼭 true
+  # (SHOP_PUBLIC_BASE_URL이 https인데 false면 서버가 켜지지 않아요, 보안 점검 3차)
+  cookie:
+    secure: ${SHOP_COOKIE_SECURE:false}
   demo:
     admin-password: ${DEMO_ADMIN_PASSWORD:}
     customer-password: ${DEMO_CUSTOMER_PASSWORD:}

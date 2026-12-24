@@ -34,7 +34,9 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, CustomerSessionService sessions, AdminSessionService adminSessions,
                                             GuestOrderService guestOrders,
-                                            @Value("${shop.cookie.secure:false}") boolean secureCookie) throws Exception {
+                                            @Value("${shop.cookie.secure:false}") boolean secureCookie,
+                                            @Value("${shop.seo.public-base-url:}") String publicBaseUrl) throws Exception {
+        CookieSecureGuard.check(secureCookie, publicBaseUrl);
         http
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.GET, "/api/common-codes", "/api/common-code-groups",

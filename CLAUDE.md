@@ -36,7 +36,7 @@ cd frontend && npm run dev  # http://localhost:5173
 
 | 대상 | 명령 |
 | --- | --- |
-| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-24 기준 191개 통과. 속도 제한은 테스트에서 꺼져 있고 `RateLimitTest`만 켜요) |
+| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-24 기준 194개 통과. 속도 제한은 테스트에서 꺼져 있고 `RateLimitTest`만 켜요) |
 | 프론트 | `npx tsc -b`, `npm run lint`, `npm run build` |
 | 보안 | 증거표 `docs/security-tests.md`(항목별 테스트 이름). CSP는 빌드한 화면에만 있어서 `npm run build` → `npx vite preview`(4173) → `scripts/qa/csp-check.mjs` |
 
@@ -51,7 +51,7 @@ cd frontend && npm run dev  # http://localhost:5173
 
 ## .env
 
-Git에 없어요(USB로 옮김). 값은 절대 출력하지 않고 이름만 확인해요. 백엔드가 쓰는 키: `MYSQL_ROOT_PASSWORD`, `SHOP_DB_OWNER_PASSWORD`, `SHOP_DB_APP_PASSWORD`, `SHOP_ENC_KEY`, `SHOP_HASH_KEY`, `DEMO_ADMIN_PASSWORD`, `DEMO_CUSTOMER_PASSWORD`, `TOSS_SECRET_KEY`·`NEXT_PUBLIC_TOSS_CLIENT_KEY`(토스 **테스트** 키만). 선택: `SHOP_TRUSTED_PROXIES`, `SHOP_PUBLIC_BASE_URL`(배포 주소, sitemap 링크용), `SHOP_RATE_LIMIT_ENABLED`(기본 true, IP별 요청 속도 제한).
+Git에 없어요(USB로 옮김). 값은 절대 출력하지 않고 이름만 확인해요. 백엔드가 쓰는 키: `MYSQL_ROOT_PASSWORD`, `SHOP_DB_OWNER_PASSWORD`, `SHOP_DB_APP_PASSWORD`, `SHOP_ENC_KEY`, `SHOP_HASH_KEY`, `DEMO_ADMIN_PASSWORD`, `DEMO_CUSTOMER_PASSWORD`, `TOSS_SECRET_KEY`·`NEXT_PUBLIC_TOSS_CLIENT_KEY`(토스 **테스트** 키만). 선택: `SHOP_TRUSTED_PROXIES`, `SHOP_PUBLIC_BASE_URL`(배포 주소, sitemap 링크용), `SHOP_RATE_LIMIT_ENABLED`(기본 true, IP별 요청 속도 제한), `SHOP_COOKIE_SECURE`(https 배포 때 true, 안 켜면 https 주소로는 서버가 안 켜짐).
 
 ## 작업 규칙 (사용자가 정한 것, 항상 지킴)
 

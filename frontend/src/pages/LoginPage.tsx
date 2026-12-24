@@ -4,8 +4,10 @@ import { ApiError, login } from '../api/auth'
 import { useAuth } from '../auth/AuthContext'
 
 // 로그인 뒤 돌아갈 곳: 우리 사이트 안의 주소만 (다른 사이트로 보내는 피싱 링크 막기)
+// 로그인 뒤 돌아갈 곳은 이 사이트 안의 경로만: "/"로 시작하고, "//"·"/\\"(다른 사이트로 읽힐 수 있는 모양),
+// 역슬래시·공백·제어 문자가 없어야 해요 (2026-12-24 보안 점검 3차 권고, 지금도 화면 안 이동이라 밖으로는 못 나가요)
 function safeNext(next: string | null): string {
-  return next && next.startsWith('/') && !next.startsWith('//') ? next : '/'
+  return next && /^\/(?![/\\])[^\\\s\u0000-\u001f]*$/.test(next) ? next : '/'
 }
 
 export default function LoginPage() {

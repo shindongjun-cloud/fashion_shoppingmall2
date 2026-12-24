@@ -189,6 +189,9 @@ public class PaymentService {
 
     // ================================================================ 2. 승인 (성공 주소로 돌아왔을 때)
 
+    /** 앞 승인 요청이 토스에 보내는 중이라고 보는 시간 (토스 승인 응답 제한 시간보다 넉넉하게) */
+    static final int CONFIRM_IN_FLIGHT_SECONDS = 60;
+
     public Outcome confirm(long memberId, String paymentKey, String pgOrderNo, long amount) {
         if (paymentKey == null || paymentKey.isBlank() || paymentKey.length() > 200) throw new BusinessRuleException("결제 정보가 올바르지 않아요");
         // A) 확인하고 결제 키를 남겨요 (DB)
@@ -207,14 +210,20 @@ public class PaymentService {
                 failPayment(paymentId, "AMOUNT_MISMATCH", "결제 요청 금액과 승인 금액이 달라요", "FAIL_GUIDE_TYPE.RETRY", Actor.customer(memberId));
                 return Map.<String, Object>of("closed", true, "payment_id", paymentId);
             }
-            if (savedKey == null) {
-                jdbc.sql("UPDATE payment SET pg_payment_key = ?, updated_by = ? WHERE payment_id = ?")
-                        .params(paymentKey, "CUSTOMER:" + memberId, paymentId).update();
-            }
+            // 같은 결제의 승인 요청이 동시에 여러 번 와도 토스에는 한 번만 보내요 (2026-12-24 보안 점검 3차 권고).
+            // 이 결제 행은 위에서 잠겨 있어서 요청들이 한 줄로 서요. 앞 요청이 "토스에 보내는 중"이라고 표시했으면(60초 안)
+            // 뒤 요청은 토스를 부르지 않고 "확인 중"으로 답해요(화면이 결과를 기다려요). 60초가 지나면(서버가 중간에 멈춘 경우)
+            // 같은 멱등키로 다시 보낼 수 있어요(토스가 한 번만 처리)
+            boolean inFlight = savedKey != null && jdbc.sql(
+                    "SELECT last_pg_checked_at > NOW(3) - INTERVAL ? SECOND FROM payment WHERE payment_id = ?")
+                    .params(CONFIRM_IN_FLIGHT_SECONDS, paymentId).query(Boolean.class).optional().orElse(false);
+            if (inFlight) return Map.<String, Object>of("inflight", true, "payment_id", paymentId);
+            jdbc.sql("UPDATE payment SET pg_payment_key = ?, last_pg_checked_at = NOW(3), updated_by = ? WHERE payment_id = ?")
+                    .params(paymentKey, "CUSTOMER:" + memberId, paymentId).update();
             return Map.<String, Object>of("payment_id", paymentId, "key", row.get("confirm_idempotency_key"));
         });
         long paymentId = (long) p.get("payment_id");
-        if (p.containsKey("done") || p.containsKey("closed")) return outcomeOf(paymentId);
+        if (p.containsKey("done") || p.containsKey("closed") || p.containsKey("inflight")) return outcomeOf(paymentId);
 
         // B) 토스에 승인 요청 (트랜잭션 밖)
         TossGateway.Result r = toss.confirm(paymentId, paymentKey, pgOrderNo, amount, (String) p.get("key"));
