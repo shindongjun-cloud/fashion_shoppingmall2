@@ -49,6 +49,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy,
+    // 발표용 터널(Cloudflare 무료 터널, https://○○.trycloudflare.com)로 들어온 요청을 받아요.
+    // 이 줄이 없으면 개발 서버가 모르는 주소라며 403으로 막아요. 다른 주소는 여전히 막혀요 (docs/handoff.md "발표용 터널")
+    allowedHosts: ['.trycloudflare.com'],
   },
   // 빌드한 화면 미리 보기(npm run preview, 4173): 배포와 같게 CSP 헤더 + frame-ancestors까지 붙여서 확인해요
   preview: {
