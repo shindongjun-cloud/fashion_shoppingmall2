@@ -3,7 +3,7 @@ import { Link, Navigate } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
 import { useCart } from '../cart/CartContext'
 import { ApiError } from '../api/auth'
-import { connectAgent, fetchMyAgents, revokeAgent } from '../api/account'
+import { connectAgent, fetchConnectInfo, fetchMyAgents, revokeAgent } from '../api/account'
 import {
   demoAdd, demoCart, demoProduct, demoReceive, demoRemove, demoReset, demoSearch, demoToken, fetchDemoStatus, parseBody,
   type DemoStatus, type Exchange,
@@ -64,8 +64,14 @@ export default function AgentDemoPage() {
     }
   }
 
+  // 연결 화면과 같은 순서: 동의 표 받기(화면) → 동의. 단계는 서버가 표에서 정해요 (보안 점검 2차 A2)
+  const consent = async (dailyLimit: number) => {
+    const info = await fetchConnectInfo(status.clientCode, 'EDIT_CART', null)
+    return connectAgent(status.clientCode, { consentTicket: info.consentTicket, level: info.level, days: 30, dailyLimit, state: 'demo' })
+  }
+
   const connect = () => step('connect', async () => {
-    const r = await connectAgent(status.clientCode, { level: 'EDIT_CART', days: 30, dailyLimit: limit, state: 'demo' })
+    const r = await consent(limit)
     setStatus(await demoReceive(r.redirectTo))
     setRevoked(false)
     setLog({})
@@ -121,7 +127,7 @@ export default function AgentDemoPage() {
       setLog({}); setErr({}); setDetail(null); setSkuCode(''); setRevoked(false)
       await show(1, '① 회원이 에이전트 연결에 동의해요')
       must(await step('connect', async () => {
-        const r = await connectAgent(status.clientCode, { level: 'EDIT_CART', days: 30, dailyLimit: 30, state: 'demo' })
+        const r = await consent(30)
         setStatus(await demoReceive(r.redirectTo))
       }))
       await show(2, '② 에이전트가 접근 토큰을 받아요')
@@ -205,10 +211,10 @@ export default function AgentDemoPage() {
           {[5, 10, 20, 30].map((n) => <option key={n} value={n}>{n}회</option>)}</select></label>
         <button type="button" className="btn-main" disabled={lock} onClick={connect}>동의하고 연결</button>
         <p className="hint small">실제 서비스에서는 동의 화면(<Link to={`/agent/connect?client=${status.clientCode}&level=EDIT_CART`}>/agent/connect</Link>) 뒤
-          브라우저가 에이전트 주소({status.redirectUri})로 넘어가며 갱신 토큰을 전해요. 체험에서는 이 화면이 그 주소를 데모 에이전트에게 넘겨줘요.</p>
+          브라우저가 에이전트 주소({status.redirectUri})로 넘어가며 1회용 연결 코드(5분)를 전해요. 갱신 토큰은 주소에 싣지 않아요. 체험에서는 이 화면이 그 주소를 데모 에이전트에게 넘겨줘요.</p>
       </Step>
 
-      <Step no={2} n="②" title="접근 토큰 받기" desc="에이전트가 갱신 토큰 + API 키로 1시간짜리 접근 토큰을 받아요." done={status.hasAccessToken && !revoked}
+      <Step no={2} n="②" title="접근 토큰 받기" desc="에이전트가 연결 코드 + API 키로 갱신 토큰과 1시간짜리 접근 토큰을 받아요(코드는 한 번만 쓸 수 있어요)." done={status.hasAccessToken && !revoked}
         error={err.token} ex={log.token}>
         <button type="button" className="btn-main" disabled={lock || !can.token} onClick={token}>토큰 받기</button>
       </Step>

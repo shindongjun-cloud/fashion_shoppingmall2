@@ -42,14 +42,16 @@ public class AdminAuthController {
     public record LoginRequest(String email, String password, String otp) {
     }
 
-    /** 로그인 화면용: OTP(앱) 또는 CODE(데모 인증번호). CODE면 데모 계정 이메일도 알려 줘요 (비밀번호는 알려 주지 않아요) */
-    public record LoginOptions(String mode, String demoEmail) {
+    /**
+     * 로그인 화면용: OTP(앱) 또는 CODE(이메일 인증번호). 방식만 알려 줘요.
+     * 2026-12-24 보안 점검 V2: 로그인 전 누구나 부르는 API라 관리자 이메일을 알려 주면 표적 공격의 출발점이 돼요(그래서 뺐어요)
+     */
+    public record LoginOptions(String mode) {
     }
 
     @GetMapping("/api/admin/login-options")
     public LoginOptions loginOptions() {
-        boolean code = "CODE".equals(sessions.loginMode());
-        return new LoginOptions(sessions.loginMode(), code ? "admin1@example.com" : null);
+        return new LoginOptions(sessions.loginMode());
     }
 
     public record CodeRequest(String email, String password) {
@@ -61,7 +63,7 @@ public class AdminAuthController {
         return sessions.requestLoginCode(req.email(), req.password());
     }
 
-    /** 데모: 개인정보 보기 전 재인증 번호 */
+    /** 데모(CODE): 개인정보 보기 전 재인증 번호 (관리자 이메일로) */
     @PostMapping("/api/admin/reverify/code")
     public AdminSessionService.CodeIssued reverifyCode(@AuthenticationPrincipal ActiveAdmin admin) {
         return sessions.requestReverifyCode(admin);

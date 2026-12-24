@@ -36,3 +36,4 @@ npm install
 | `node refund-extras-check.mjs <out> [포트] [convert]` | 계좌 송금 처리·직접 송금 전환·신청 없는 반품·판매 후 품절 칸 | `convert`를 주면 실패 환불 1건을 직접 송금으로 바꿔요 |
 | `node master-data-check.mjs <out> [포트]` | 관리자 계정 > 기준 정보 5개 탭 | 아니요(보기만) |
 | `node point-cap-check.mjs <out> [포트] [cheap]` | 주문서 적립금 사용 비율 상한(30%), 마이페이지 안내. cheap = 가장 싼 상품을 잠깐 담아 비율이 걸리는 경우 확인 | 장바구니 선택을 잠깐 바꾸고 끝나면 원래대로 (주문은 안 만듦) |
+| `node csp-check.mjs <out> [포트=4173]` | 빌드한 화면(`npm run build` → `BACKEND_PORT=8081 npx vite preview`)에서 CSP: 토스 결제 위젯이 뜨는지, inline·다른 사이트 스크립트가 막히는지 (2026-12-24) | 장바구니 선택을 잠깐 바꾸고 끝나면 원래대로 |

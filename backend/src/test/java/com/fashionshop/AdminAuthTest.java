@@ -32,6 +32,9 @@ class AdminAuthTest extends IntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired AdminAccountService admins;
     @Autowired com.fashionshop.admin.AdminStaffService staff;
+    @Autowired com.fashionshop.admin.AdminSessionService sessions;
+    @Autowired CapturingMailer mail;
+    @Autowired org.springframework.transaction.PlatformTransactionManager txManager;
     @Autowired CustomerAccountService customers;
     @Autowired CryptoService crypto;
     @Autowired com.fashionshop.demo.DemoProductSeeder productSeeder;
@@ -184,7 +187,8 @@ class AdminAuthTest extends IntegrationTest {
         TestBrowser again = new TestBrowser(port);
         assertThat(again.post("/api/admin/login", login(email, NEW_PW, null)).statusCode()).isEqualTo(400);
         // OTP 재사용 방지(V32): 설정 때 쓴 코드는 다시 못 써요(실패로 셈) → 다음 30초 칸 코드로 들어와요
-        assertThat(again.post("/api/admin/login", login(email, NEW_PW, ok)).body()).contains("(2/5)");
+        assertThat(again.post("/api/admin/login", login(email, NEW_PW, ok)).statusCode()).isEqualTo(400);
+        assertThat(jdbc.queryForObject("SELECT fail_count FROM admin WHERE login_email = ?", Integer.class, email)).isEqualTo(2);
         var in = again.post("/api/admin/login", login(email, NEW_PW, Totp.codeAt(secret, Instant.now().plusSeconds(30))));
         assertThat(in.statusCode()).isEqualTo(200);
         assertThat(in.body()).contains("DONE");
@@ -193,17 +197,22 @@ class AdminAuthTest extends IntegrationTest {
     }
 
     @Test
-    void 비밀번호나_OTP를_5번_틀리면_잠기고_최고_관리자만_풀_수_있다() throws Exception {
+    void 비밀번호나_OTP를_5번_틀리면_잠기고_잠긴_동안은_맞는_OTP도_안_된다() throws Exception {
         TestBrowser b = activeAdmin("CS");
         String email = jdbc.queryForObject("""
                 SELECT a.login_email FROM admin_session s JOIN admin a USING (admin_id) ORDER BY s.admin_session_id DESC LIMIT 1""", String.class);
         TestBrowser x = new TestBrowser(port);
-        for (int i = 1; i <= 4; i++) {
-            assertThat(x.post("/api/admin/login", login(email, NEW_PW, "000000")).body()).contains("(" + i + "/5)");
+        // 횟수·잠김을 따로 알려 주지 않고 언제나 같은 말이에요 (보안 점검 V3: 있는 이메일을 골라낼 수 없게)
+        String nobody = x.post("/api/admin/login", login("nobody-" + System.nanoTime() + "@example.com", NEW_PW, "000000")).body();
+        for (int i = 1; i <= 5; i++) {
+            String body = x.post("/api/admin/login", login(email, NEW_PW, "000000")).body();
+            assertThat(body).contains("틀렸어요").doesNotContain("/5)").isEqualTo(nobody);
         }
-        assertThat(x.post("/api/admin/login", login(email, NEW_PW, "000000")).body()).contains("잠겼어요");
-        // 맞는 OTP도 이제 안 돼요
-        assertThat(x.post("/api/admin/login", login(email, NEW_PW, Totp.codeAt(otpSecretOf(email), Instant.now()))).body()).contains("AD-09");
+        assertThat(jdbc.queryForObject("SELECT status FROM admin WHERE login_email = ?", String.class, email)).isEqualTo("ADMIN_STATUS.LOCKED");
+        // 맞는 OTP도 이제 안 되고, 맞았다는 것도 알려 주지 않아요 (잠근 뒤에 계속 맞혀 볼 수 없게)
+        var locked = x.post("/api/admin/login", login(email, NEW_PW, Totp.codeAt(otpSecretOf(email), Instant.now())));
+        assertThat(locked.statusCode()).isEqualTo(400);
+        assertThat(locked.body()).isEqualTo(nobody);
         long id = jdbc.queryForObject("SELECT admin_id FROM admin WHERE login_email = ?", Long.class, email);
         assertThatThrownBy(() -> admins.reissueTempPassword(id, id, TEMP, "본인")).hasMessageContaining("AD-18");
         admins.reissueTempPassword(superAdmin(), id, TEMP, "잠금 해제 + OTP 재등록");
@@ -270,5 +279,76 @@ class AdminAuthTest extends IntegrationTest {
         // 회원 로그인 쿠키로는 관리자 화면을 못 써요
         TestBrowser customer = new TestBrowser(port);
         assertThat(customer.get("/api/admin/customers").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void 잠긴_관리자는_30분_뒤_저절로_풀리고_하루_3번째_잠금부터는_최고_관리자만_푼다() throws Exception {
+        activeAdmin("CS");
+        String email = jdbc.queryForObject("""
+                SELECT a.login_email FROM admin_session s JOIN admin a USING (admin_id) ORDER BY s.admin_session_id DESC LIMIT 1""", String.class);
+        long id = jdbc.queryForObject("SELECT admin_id FROM admin WHERE login_email = ?", Long.class, email);
+        long sup = superAdmin();
+        String supEmail = jdbc.queryForObject("SELECT login_email FROM admin WHERE admin_id = ?", String.class, sup);
+        var superActive = new com.fashionshop.admin.AdminSessionService.ActiveAdmin(sup, 0, "SUPER", true, false, true, true);
+        TestBrowser x = new TestBrowser(port);
+        String wrong = login(email, "wrongPassword000", "000000");
+        java.util.function.Supplier<String> status = () -> jdbc.queryForObject("SELECT status FROM admin WHERE admin_id = ?", String.class, id);
+        java.util.function.Supplier<com.fashionshop.admin.AdminStaffService.StaffRow> row = () ->
+                staff.list(superActive).stream().filter(r -> r.adminId() == id).findFirst().orElseThrow();
+
+        // 1번째 잠금: 본인 + 최고 관리자에게 메일, 30분 전에는 맞는 OTP도 안 돼요
+        for (int i = 0; i < 5; i++) x.post("/api/admin/login", wrong);
+        assertThat(status.get()).isEqualTo("ADMIN_STATUS.LOCKED");
+        assertThat(mail.lastNotice(email)).contains("관리자 계정 잠김").contains("1번째 잠금").contains("30분 뒤 자동으로 풀려요");
+        assertThat(mail.lastNotice(supEmail)).contains("1번째 잠금");
+        assertThat(x.post("/api/admin/login", login(email, NEW_PW, Totp.codeAt(otpSecretOf(email), Instant.now()))).statusCode()).isEqualTo(400);
+        assertThat(sessions.autoUnlock(id)).isZero();   // 아직 30분 안 지남
+        assertThat(row.get().autoUnlockAt()).isNotNull();
+
+        Object target = org.springframework.test.util.AopTestUtils.getTargetObject(sessions);
+        org.springframework.test.util.ReflectionTestUtils.setField(target, "lockMinutes", 0);   // 30분이 지났다고 쳐요
+        try {
+            // 1분 정기 작업이 풀어요 (감사 로그: 시스템 계정 + 사유)
+            assertThat(sessions.autoUnlock(null)).isPositive();
+            assertThat(status.get()).isEqualTo("ADMIN_STATUS.ACTIVE");
+            assertThat(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM audit_log WHERE target_key_text = ? AND change_reason LIKE '자동 잠금 해제%'""", Long.class, "admin_id=" + id))
+                    .isEqualTo(1);
+
+            // 2번째 잠금: 로그인을 시도하는 순간에도 바로 풀리고 다시 0부터 세요
+            for (int i = 0; i < 5; i++) x.post("/api/admin/login", wrong);
+            assertThat(status.get()).isEqualTo("ADMIN_STATUS.LOCKED");
+            x.post("/api/admin/login", wrong);
+            assertThat(status.get()).isEqualTo("ADMIN_STATUS.ACTIVE");
+            assertThat(jdbc.queryForObject("SELECT fail_count FROM admin WHERE admin_id = ?", Integer.class, id)).isEqualTo(1);
+
+            // 3번째 잠금(24시간 안): 자동으로 안 풀리고 최고 관리자만
+            for (int i = 0; i < 4; i++) x.post("/api/admin/login", wrong);
+            assertThat(status.get()).isEqualTo("ADMIN_STATUS.LOCKED");
+            assertThat(mail.lastNotice(email)).contains("3번째 잠금").contains("자동으로 풀리지 않아요");
+            assertThat(sessions.autoUnlock(id)).isZero();
+            x.post("/api/admin/login", wrong);
+            assertThat(status.get()).isEqualTo("ADMIN_STATUS.LOCKED");
+            assertThat(row.get().autoUnlockAt()).isNull();
+            staff.unlock(superActive, id, "본인 확인 뒤 해제", null);
+            assertThat(status.get()).isEqualTo("ADMIN_STATUS.ACTIVE");
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(target, "lockMinutes", com.fashionshop.admin.AdminSessionService.LOCK_MINUTES);
+        }
+    }
+
+    @Test
+    void 정지된_관리자는_틀려도_잠금이_되지_않는다_자동_해제로_다시_사용이_되지_않게() throws Exception {
+        activeAdmin("CS");
+        String email = jdbc.queryForObject("""
+                SELECT a.login_email FROM admin_session s JOIN admin a USING (admin_id) ORDER BY s.admin_session_id DESC LIMIT 1""", String.class);
+        long sup = superAdmin();
+        new org.springframework.transaction.support.TransactionTemplate(txManager).executeWithoutResult(s -> {
+            jdbcClient.sql("SET @admin_id = " + sup).update();   // 감사 로그(T25)가 처리한 관리자를 요구해요
+            jdbcClient.sql("UPDATE admin SET status = 'ADMIN_STATUS.SUSPENDED', suspend_reason = '테스트' WHERE login_email = ?").param(email).update();
+        });
+        TestBrowser x = new TestBrowser(port);
+        for (int i = 0; i < 6; i++) x.post("/api/admin/login", login(email, "wrongPassword000", "000000"));
+        assertThat(jdbc.queryForObject("SELECT status FROM admin WHERE login_email = ?", String.class, email)).isEqualTo("ADMIN_STATUS.SUSPENDED");
     }
 }

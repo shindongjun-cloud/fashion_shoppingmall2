@@ -5,6 +5,8 @@ export type StaffRow = {
   adminId: number; email: string; name: string; department: string | null; roleName: string | null; superAdmin: boolean
   status: 'REGISTERED' | 'ACTIVE' | 'LOCKED' | 'SUSPENDED' | 'LEFT'; failCount: number; lockedAt: string | null
   lastLoginAt: string | null; tempExpiresAt: string | null; me: boolean
+  /** 잠금이 저절로 풀리는 시각(30분 뒤). null이면 하루 3번째 잠금이라 최고 관리자만 풀 수 있어요 */
+  autoUnlockAt: string | null
 }
 
 export const STAFF_STATUS_LABEL: Record<string, string> = { REGISTERED: '첫 로그인 대기', ACTIVE: '사용', LOCKED: '잠금', SUSPENDED: '정지', LEFT: '퇴사' }

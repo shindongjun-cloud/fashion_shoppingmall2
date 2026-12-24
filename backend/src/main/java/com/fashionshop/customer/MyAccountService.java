@@ -93,7 +93,7 @@ public class MyAccountService {
                 .update();
     }
 
-    public record CodeSent(long verificationId, String demoCode) {
+    public record CodeSent(long verificationId, String code) {
     }
 
     /** 이메일 변경 1단계: 새 이메일로 코드 (같은 이메일을 쓰는 회원이 있으면 막아요, C-96) */
@@ -102,7 +102,7 @@ public class MyAccountService {
         requireActive(memberId);
         String email = CustomerAccountService.normalizeEmail(newEmail);
         String hash = accounts.emailHash(email);
-        if (emailTaken(hash, memberId)) throw new BusinessRuleException("이미 다른 회원이 쓰는 이메일이에요");
+        // 다른 회원이 쓰는 이메일인지는 코드를 확인한 뒤(그 메일 주인일 때)만 알려요. 먼저 알려 주면 남의 이메일이 가입됐는지 알아낼 수 있어요 (2026-12-24 보안 점검)
         recentGuard(hash, "EMAIL_CHANGE");
         String code = newCode(hash, "EMAIL_CHANGE", memberId);
         return new CodeSent(lastId(), code);
@@ -158,9 +158,27 @@ public class MyAccountService {
         return id.substring(0, 2) + "*".repeat(id.length() - 4) + id.substring(id.length() - 2);
     }
 
-    /** 비밀번호 재설정 1단계: 아이디 + 이메일이 맞으면 코드를 보내요. 안 맞아도 같은 응답(가짜 인증ID 없이 null) */
+    /** 재설정에서 무엇이 틀렸든 같은 말 (회원인지, 코드를 받았는지 알려 주지 않으려고) */
+    static final String RESET_FAIL = "아이디·이메일·확인 코드 중 맞지 않는 것이 있거나 시간이 지났어요. 확인하고 코드를 다시 받아 주세요";
+
+    /**
+     * 비밀번호 재설정 1단계: 아이디 + 이메일이 맞으면 코드를 보내요(돌려준 값이 있으면 보내요).
+     * 안 맞거나 1분 안에 다시 눌러도 조용히 빈 값 → 화면 응답은 똑같아요 (2026-12-24 보안 점검 V3)
+     */
     @Transactional
     public Optional<CodeSent> requestPasswordReset(String loginId, String email) {
+        var target = resetTarget(loginId, email);
+        if (target.isEmpty()) return Optional.empty();
+        String hash = target.get().emailHash();
+        if (sentRecently(hash, "PASSWORD_RESET")) return Optional.empty();
+        String code = newCode(hash, "PASSWORD_RESET", target.get().memberId());
+        return Optional.of(new CodeSent(lastId(), code));
+    }
+
+    private record ResetTarget(long memberId, String emailHash) {
+    }
+
+    private Optional<ResetTarget> resetTarget(String loginId, String email) {
         String id = loginId == null ? "" : loginId.strip().toLowerCase(java.util.Locale.ROOT);
         String e;
         try {
@@ -169,24 +187,33 @@ public class MyAccountService {
             return Optional.empty();
         }
         String hash = accounts.emailHash(e);
-        Optional<Long> member = jdbc.sql("""
+        return jdbc.sql("""
                 SELECT m.member_id FROM login_method l JOIN member m ON m.member_id = l.member_id
                   JOIN customer_privacy p ON p.customer_id = m.member_id
                  WHERE l.login_id = ? AND l.login_method_type = 'LOGIN_METHOD_TYPE.OWN' AND p.email_hash = ?
-                   AND m.status IN ('MEMBER_STATUS.ACTIVE', 'MEMBER_STATUS.WITHDRAW_REQUESTED')""").params(id, hash).query(Long.class).optional();
-        if (member.isEmpty()) return Optional.empty();
-        recentGuard(hash, "PASSWORD_RESET");
-        String code = newCode(hash, "PASSWORD_RESET", member.get());
-        return Optional.of(new CodeSent(lastId(), code));
+                   AND m.status IN ('MEMBER_STATUS.ACTIVE', 'MEMBER_STATUS.WITHDRAW_REQUESTED')""").params(id, hash).query(Long.class).optional()
+                .map(m -> new ResetTarget(m, hash));
     }
 
-    /** 비밀번호 재설정 2단계: 코드 + 새 비밀번호 → 바꾸고, 로그인 잠금 풀고, 모든 세션 끊기 */
+    /**
+     * 비밀번호 재설정 2단계: 아이디 + 이메일 + 코드 + 새 비밀번호 → 바꾸고, 로그인 잠금 풀고, 모든 세션 끊기.
+     * 인증ID는 화면에 주지 않아요: 아이디·이메일로 그 회원의 대기 중 코드를 찾아요. 틀린 곳이 어디든 RESET_FAIL 한 가지 말이에요
+     */
     @Transactional(noRollbackFor = BusinessRuleException.class)
-    public void resetPassword(long verificationId, String email, String code, String next) {
-        String hash = accounts.emailHash(CustomerAccountService.normalizeEmail(email));
-        Long memberId = jdbc.sql("SELECT member_id FROM email_verification WHERE email_verification_id = ? AND verification_purpose_type = 'VERIFICATION_PURPOSE_TYPE.PASSWORD_RESET'")
-                .param(verificationId).query(Long.class).optional().orElseThrow(() -> new BusinessRuleException("인증 정보를 찾을 수 없어요. 코드를 다시 받아 주세요"));
-        checkCode(verificationId, hash, "PASSWORD_RESET", memberId, code);
+    public void resetPassword(String loginId, String email, String code, String next) {
+        ResetTarget t = resetTarget(loginId, email).orElseThrow(() -> new BusinessRuleException(RESET_FAIL));
+        String hash = t.emailHash();
+        long memberId = t.memberId();
+        long verificationId = jdbc.sql("""
+                SELECT email_verification_id FROM email_verification
+                 WHERE email_hash = ? AND member_id = ? AND verification_purpose_type = 'VERIFICATION_PURPOSE_TYPE.PASSWORD_RESET'
+                   AND status = 'EMAIL_VERIFICATION_STATUS.PENDING' ORDER BY email_verification_id DESC LIMIT 1""")
+                .params(hash, memberId).query(Long.class).optional().orElseThrow(() -> new BusinessRuleException(RESET_FAIL));
+        try {
+            checkCode(verificationId, hash, "PASSWORD_RESET", memberId, code);
+        } catch (BusinessRuleException e) {
+            throw new BusinessRuleException(RESET_FAIL);   // 실패 횟수는 checkCode가 이미 남겼어요(5번이면 무효)
+        }
         String oldHash = jdbc.sql("SELECT password_hash FROM login_method WHERE member_id = ? AND login_method_type = 'LOGIN_METHOD_TYPE.OWN' FOR UPDATE")
                 .param(memberId).query(String.class).single();
         checkNewPassword(next, oldHash);
@@ -203,11 +230,15 @@ public class MyAccountService {
     // ================================================================ 인증 코드 도우미 (가입 코드와 같은 규칙: 10분, 5번 실패 무효, 대기 1개)
 
     private void recentGuard(String hash, String purpose) {
-        if (jdbc.sql("""
-                SELECT COUNT(*) FROM email_verification WHERE email_hash = ? AND verification_purpose_type = ? AND created_at > NOW(3) - INTERVAL 1 MINUTE""")
-                .params(hash, "VERIFICATION_PURPOSE_TYPE." + purpose).query(Long.class).single() > 0) {
+        if (sentRecently(hash, purpose)) {
             throw new BusinessRuleException("인증 코드는 1분에 한 번만 받을 수 있어요. 잠시 뒤에 다시 눌러 주세요");
         }
+    }
+
+    private boolean sentRecently(String hash, String purpose) {
+        return jdbc.sql("""
+                SELECT COUNT(*) FROM email_verification WHERE email_hash = ? AND verification_purpose_type = ? AND created_at > NOW(3) - INTERVAL 1 MINUTE""")
+                .params(hash, "VERIFICATION_PURPOSE_TYPE." + purpose).query(Long.class).single() > 0;
     }
 
     private String newCode(String hash, String purpose, long memberId) {

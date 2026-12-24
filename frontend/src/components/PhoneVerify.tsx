@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { ApiError, sendPhoneCode, verifyPhone } from '../api/auth'
 import { formatPhone } from './phone'
+import DemoMailboxHint from './DemoMailboxHint'
 
 /**
  * 휴대폰 번호 + 인증번호(문자) 확인. 확인되면 onVerified(인증ID), 번호를 바꾸면 onVerified(null)로 다시 해야 해요.
- * 데모: 실제 문자 대신 가짜 문자라 번호를 화면에 보여 주고, Mailpit 메일함(http://localhost:8025)에도 와요.
+ * 데모: 실제 문자 대신 가짜 문자가 Mailpit 데모 메일함(http://localhost:8025)으로 가요. 화면에는 번호를 보여 주지 않아요(2026-12-24 보안 점검)
  * ⚠️ 번호 소유 확인일 뿐 법적 본인 인증(PASS 등)은 아니에요
  */
 export default function PhoneVerify({ phone, onPhone, verifiedId, onVerified, change = false, error }: {
@@ -29,9 +30,7 @@ export default function PhoneVerify({ phone, onPhone, verifiedId, onVerified, ch
     try {
       const r = await sendPhoneCode(phone, change)
       setSentId(r.verificationId); setCode(''); onVerified(null)
-      setInfo(r.demoCode
-        ? `[데모] 실제 문자는 보내지 않아요. 인증번호: ${r.demoCode} (3분 안에 입력, 데모 메일함에도 와요)`
-        : '인증번호를 문자로 보냈어요. 3분 안에 입력해 주세요.')
+      setInfo('인증번호를 문자로 보냈어요. 3분 안에 입력해 주세요.')
     } catch (e) { fail(e, '인증번호를 보내지 못했어요') } finally { setBusy(false) }
   }
 
@@ -65,6 +64,7 @@ export default function PhoneVerify({ phone, onPhone, verifiedId, onVerified, ch
         </div>
       )}
       {info && <p className="field-info">{info}</p>}
+      {info && <DemoMailboxHint />}
       {problem && <p className="field-error">{problem}</p>}
       {error && <p className="field-error">{error}</p>}
     </div>

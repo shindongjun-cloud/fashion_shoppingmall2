@@ -166,15 +166,16 @@ class CustomerAuthTest extends IntegrationTest {
         String u = uniq();
         member(u);
         Browser b = new Browser();
-        // 없는 아이디와 틀린 비밀번호는 같은 말
-        assertThat(b.post("/api/auth/login", loginJson("nobody" + u, PW, false)).body()).contains("아이디 또는 비밀번호가 틀렸어요");
-        for (int i = 1; i <= 9; i++) {
-            assertThat(b.post("/api/auth/login", loginJson(u, "wrong1234", false)).body()).contains("(" + i + "/10)");
+        // 없는 아이디·틀린 비밀번호·잠김은 모두 똑같은 말, 횟수도 안 보여요 (보안 점검 V3: 있는 아이디를 골라낼 수 없게)
+        String nobody = b.post("/api/auth/login", loginJson("nobody" + u, PW, false)).body();
+        assertThat(nobody).contains("아이디 또는 비밀번호가 틀렸어요");
+        for (int i = 1; i <= 10; i++) {
+            assertThat(b.post("/api/auth/login", loginJson(u, "wrong1234", false)).body()).isEqualTo(nobody);
         }
-        assertThat(b.post("/api/auth/login", loginJson(u, "wrong1234", false)).body()).contains("잠겼어요");
+        // 잠긴 뒤에는 맞는 비밀번호도 거부하고, 맞았다는 것도 알려 주지 않아요
         var right = b.post("/api/auth/login", loginJson(u, PW, false));
         assertThat(right.statusCode()).isEqualTo(400);
-        assertThat(right.body()).contains("잠겼어요");
+        assertThat(right.body()).isEqualTo(nobody);
         assertThat(jdbc.queryForObject("SELECT status FROM login_method WHERE login_id = ?", String.class, u)).isEqualTo("LOGIN_METHOD_STATUS.LOCKED");
     }
 

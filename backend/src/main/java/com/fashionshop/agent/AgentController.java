@@ -100,18 +100,21 @@ public class AgentController {
 
     // ---------------------------------------------------------------- 회원
 
+    /** 연결 화면 (로그인한 회원만): 동의 표(consentTicket)를 같이 줘요 */
     @GetMapping("/api/agent-connect/{code}")
-    public AgentService.ConnectInfo connectInfo(@PathVariable String code, @RequestParam(required = false) String level,
+    public AgentService.ConnectInfo connectInfo(@AuthenticationPrincipal CustomerPrincipal me, @PathVariable String code,
+                                                @RequestParam(required = false) String level,
                                                 @RequestParam(name = "redirect_uri", required = false) String redirectUri) {
-        return agents.connectInfo(code, level, redirectUri);
+        return agents.consentScreen(me.memberId(), code, level, redirectUri);
     }
 
-    public record ConnectForm(String level, Integer days, Integer dailyLimit, String state) {
+    /** consentTicket = 연결 화면에서 받은 동의 표. level은 보내지 않아도 돼요(보내면 표와 같아야 해요) */
+    public record ConnectForm(String consentTicket, String level, Integer days, Integer dailyLimit, String state) {
     }
 
     @PostMapping("/api/agent-connect/{code}")
     public AgentService.Connected connect(@AuthenticationPrincipal CustomerPrincipal me, @PathVariable String code, @RequestBody ConnectForm f) {
-        return agents.connect(me.memberId(), code, f.level(), f.days() == null ? AgentService.GRANT_DEFAULT_DAYS : f.days(),
+        return agents.connect(me.memberId(), code, f.consentTicket(), f.level(), f.days() == null ? AgentService.GRANT_DEFAULT_DAYS : f.days(),
                 f.dailyLimit() == null ? 30 : f.dailyLimit(), f.state());
     }
 
@@ -170,12 +173,26 @@ public class AgentController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "상품을 찾을 수 없어요"));
     }
 
-    public record TokenForm(String refreshToken) {
+    /** code(연결 직후 1번) 또는 refreshToken(그 뒤) 중 하나 */
+    public record TokenForm(String code, String refreshToken) {
     }
 
+    /**
+     * 토큰 받기 (X-Agent-Key 필수).
+     * - {"code":"ac_…"}: 연결 동의로 받은 1회용 코드 → 갱신 토큰 + 접근 토큰 (갱신 토큰은 이 응답에서만 받아요)
+     * - {"refreshToken":"rt_…"}: 접근 토큰만 새로
+     */
     @PostMapping("/api/agent/token")
     public Map<String, Object> token(@RequestHeader(name = "X-Agent-Key", required = false) String key, HttpServletRequest http, @RequestBody TokenForm f) {
-        var res = agents.token(who(key, http), f.refreshToken());
+        var caller = who(key, http);
+        Map<String, Object> res;
+        if (f.code() != null && !f.code().isBlank()) {
+            String refresh = agents.exchangeCode(caller, f.code());
+            res = new java.util.LinkedHashMap<>(agents.token(caller, refresh));
+            res.put("refreshToken", refresh);
+        } else {
+            res = agents.token(caller, f.refreshToken());
+        }
         // 기록용: 방금 만든 접근 토큰 안의 위임 번호 (토큰 = at_<base64(위임.발급.만료)>.<서명>)
         String at = (String) res.get("accessToken");
         try {

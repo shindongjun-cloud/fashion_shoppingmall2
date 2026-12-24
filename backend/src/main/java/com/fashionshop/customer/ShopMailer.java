@@ -19,6 +19,12 @@ public interface ShopMailer {
     /** 주문 알림(배송 완료·구매 확정 예정 등). 돌려준 값 = 발송 업체 메시지 번호(없으면 null) */
     String sendOrderNotice(String email, String subject, String body);
 
+    /** 관리자 로그인·재인증 인증번호 (데모 CODE 방식). 관리자 로그인 이메일로 보내요 (2026-12-24 보안 점검: 화면 표시 대신) */
+    void sendAdminCode(String email, String purpose, String code);
+
+    /** 관리자 보안 알림(계정 잠김 등). 관리자 로그인 이메일로 보내요 (2026-12-24 잠금 자동 해제와 함께) */
+    void sendAdminNotice(String email, String subject, String body);
+
     /** 휴대폰 인증번호 문자. ⚠️ 데모: 문자 업체 대신 가짜 문자(로그·Mailpit)예요. 본인 인증(PASS 등)은 사업자 계약이 필요해요 */
     void sendPhoneCode(String phoneDigits, String code);
 }

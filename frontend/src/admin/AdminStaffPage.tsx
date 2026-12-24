@@ -39,7 +39,7 @@ function StaffAccounts() {
 
   return (
     <>
-      <p className="admin-muted">5번 틀려 잠긴 계정은 잠금을 풀거나, 비밀번호·OTP를 잊었으면 초기화해요. 초기화하면 그 직원의 로그인이 모두 끊기고,
+      <p className="admin-muted">5번 틀려 잠긴 계정은 30분 뒤 저절로 풀려요(하루 3번째 잠금부터는 여기서 직접 풀어야 해요). 잠기면 그 직원과 최고 관리자에게 메일이 가요. 비밀번호·OTP를 잊었으면 초기화해요. 초기화하면 그 직원의 로그인이 모두 끊기고,
         임시 비밀번호(24시간)로 들어와 새 비밀번호·OTP 등록·보안 서약을 다시 해요. 기록은 감사 로그에 남아요.</p>
       {error && <div className="form-error"><p>{error}</p></div>}
       {msg && <p className="work-note ok">{msg}</p>}
@@ -61,7 +61,7 @@ function StaffAccounts() {
                   <td>{r.name}{r.me && <small className="admin-muted"> (나)</small>}<br /><small className="admin-muted">{r.department ?? ''}</small></td>
                   <td className="mono">{r.email}</td>
                   <td>{r.roleName ?? '-'}{r.superAdmin && ' ★'}</td>
-                  <td>{STAFF_STATUS_LABEL[r.status] ?? r.status}{r.status === 'LOCKED' && r.lockedAt && <><br /><small>{shortDt(r.lockedAt)}</small></>}
+                  <td>{STAFF_STATUS_LABEL[r.status] ?? r.status}{r.status === 'LOCKED' && r.lockedAt && <><br /><small>{shortDt(r.lockedAt)}</small><br /><small>{r.autoUnlockAt ? `${shortDt(r.autoUnlockAt)} 자동 해제` : '하루 3번째 잠금 · 직접 풀어야 해요'}</small></>}
                     {r.status === 'REGISTERED' && r.tempExpiresAt && <><br /><small>임시 비밀번호 {shortDt(r.tempExpiresAt)}까지</small></>}</td>
                   <td>{r.failCount}/5</td>
                   <td>{r.lastLoginAt ? shortDt(r.lastLoginAt) : '-'}</td>

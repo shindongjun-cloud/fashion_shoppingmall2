@@ -26,6 +26,7 @@ public class FakeToss implements TossGateway {
     public enum Next {
         OK,                    // 승인
         OK_TOSSPAY,            // 토스페이(카드)로 승인
+        OK_WRONG_AMOUNT,       // 승인은 됐는데 응답의 승인 금액이 요청과 다름 (토스 쪽 이상 상황, 심층 방어 시험)
         REJECT,                // 카드사 거절 (400)
         SERVER_ERROR,          // 토스 5xx, 결제 안 됨
         NO_RESPONSE_APPLIED,   // 결제는 됐는데 응답이 안 옴 (가장 위험한 경우)
@@ -81,6 +82,11 @@ public class FakeToss implements TossGateway {
         return switch (next) {
             case OK, OK_TOSSPAY -> {
                 JsonNode body = payment(paymentKey, pgOrderNo, amount, next == Next.OK_TOSSPAY);
+                done.put(paymentKey, body);
+                yield save(idempotencyKey, new Result(Outcome.OK, 200, body, null, null));
+            }
+            case OK_WRONG_AMOUNT -> {
+                JsonNode body = payment(paymentKey, pgOrderNo, amount + 1000, false);
                 done.put(paymentKey, body);
                 yield save(idempotencyKey, new Result(Outcome.OK, 200, body, null, null));
             }

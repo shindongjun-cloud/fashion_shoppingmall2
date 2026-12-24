@@ -122,7 +122,8 @@ export default function AdminAgentsPage() {
       )}
       <h2>에이전트 개발자 안내</h2>
       <pre className="api-doc">{`연결: 회원을 /agent/connect?client=AGT-0001&level=EDIT_CART&redirect_uri=<등록 주소>&state=<임의값> 으로 보내요
-     → 동의하면 redirect_uri?refresh_token=rt_…&state=… 로 돌아가요
+     → 동의하면 redirect_uri?code=ac_…&state=… 로 돌아가요 (1회용 연결 코드, 5분)
+코드 교환: POST /api/agent/token  (X-Agent-Key)  {"code":"ac_…"} → refreshToken + accessToken (갱신 토큰은 이때 한 번만 받아요)
 토큰: POST /api/agent/token  (X-Agent-Key)  {"refreshToken":"rt_…"} → accessToken(1시간)
 상품: GET  /api/agent/products?q=&category=&page=   GET /api/agent/products/{코드}  (키 없으면 분당 30회)
 장바구니: GET /api/agent/cart · POST /api/agent/cart/items {"skuCode","quantity"≤5} · POST /api/agent/cart/remove {"skuCode"}

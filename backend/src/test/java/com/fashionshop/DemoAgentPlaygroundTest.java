@@ -40,16 +40,19 @@ class DemoAgentPlaygroundTest extends AdminOrderTestBase {
         assertThat(m.b().post("/api/demo/agent/token", "{}").body()).contains("연결에 동의");
 
         // ① 회원 동의 (진짜 연결 API) → 돌아갈 주소를 가짜 에이전트에게
-        var con = m.b().post("/api/agent-connect/" + code, "{\"level\":\"EDIT_CART\",\"days\":30,\"dailyLimit\":10,\"state\":\"demo\"}");
+        String ticket = field(m.b().get("/api/agent-connect/" + code + "?level=EDIT_CART").body(), "consentTicket");
+        var con = m.b().post("/api/agent-connect/" + code, "{\"consentTicket\":\"" + ticket + "\",\"days\":30,\"dailyLimit\":10,\"state\":\"demo\"}");
         assertThat(con.statusCode()).as(con.body()).isEqualTo(200);
         String redirect = field(con.body(), "redirectTo");
-        assertThat(m.b().post("/api/demo/agent/receive", "{\"redirectTo\":\"https://evil.example.com/cb?refresh_token=rt_x\"}").statusCode()).isEqualTo(400);
+        assertThat(redirect).contains("code=ac_").doesNotContain("refresh_token");
+        assertThat(m.b().post("/api/demo/agent/receive", "{\"redirectTo\":\"https://evil.example.com/cb?code=ac_x\"}").statusCode()).isEqualTo(400);
         assertThat(m.b().post("/api/demo/agent/receive", "{\"redirectTo\":\"" + redirect + "\"}").body()).contains("\"connected\":true");
 
         // ② 토큰: 실제 POST /api/agent/token 응답, 토큰은 앞부분만
         String tok = m.b().post("/api/demo/agent/token", "{}").body();
         assertThat(tok).contains("\"status\":200").contains("/api/agent/token").contains("at_").contains("…");
-        assertThat(tok).doesNotContain(redirect.replaceAll(".*refresh_token=([^&]+).*", "$1"));   // 갱신 토큰 원문도 안 보여요
+        assertThat(tok).doesNotContainPattern("rt_[A-Za-z0-9_-]{5,}");
+        assertThat(tok).doesNotContainPattern("ac_[A-Za-z0-9_-]{5,}");   // 연결 코드도 앞부분만   // 갱신 토큰 원문도 안 보여요 (앞 4글자 + …)
 
         // ③ 검색·상세 (키로 호출)
         assertThat(m.b().get("/api/demo/agent/products?q=" + java.net.URLEncoder.encode("시험", "UTF-8")).body())

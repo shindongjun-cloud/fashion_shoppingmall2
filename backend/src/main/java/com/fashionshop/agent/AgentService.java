@@ -70,6 +70,20 @@ public class AgentService {
     /** 분당 요청 수 (키 또는 IP → [분, 횟수]). 서버 1대 기준. 여러 대면 Redis 같은 공용 캐시로 바꿔요 */
     private final Map<String, long[]> rate = new ConcurrentHashMap<>();
 
+    // ---- 연결 동의 보안 (2026-12-24 외부 보안 점검 2차 A1·A2). 서버 메모리에만 있어서 다시 켜면 사라져요(다시 동의하면 돼요)
+    /** 동의 화면 표: 화면에 보여 준 단계·문구를 이 회원·이 에이전트에 묶어 둬요. 동의할 때는 이 표의 단계만 발급해요 (A2) */
+    record ConsentTicket(long memberId, String clientCode, String level, long expiresAtMs) {
+    }
+
+    /** 1회용 연결 코드: 돌아갈 주소에는 이것만 붙고, 에이전트 서버가 API 키와 함께 바꿔 가야 갱신 토큰을 받아요 (A1, OAuth 인가 코드 방식) */
+    record PendingCode(long clientId, String refreshToken, long expiresAtMs) {
+    }
+
+    static final long CONSENT_TICKET_MS = 10 * 60_000L;
+    static final long CONNECT_CODE_MS = 5 * 60_000L;
+    private final Map<String, ConsentTicket> consentTickets = new ConcurrentHashMap<>();
+    private final Map<String, PendingCode> connectCodes = new ConcurrentHashMap<>();
+
     public AgentService(JdbcClient jdbc, CryptoService crypto, DbSession session, CartService cart, ProductCatalogService catalog) {
         this.jdbc = jdbc;
         this.crypto = crypto;
@@ -258,7 +272,18 @@ public class AgentService {
     // ================================================================ 회원: 연결(위임)·목록·철회
 
     public record ConnectInfo(String clientCode, String serviceName, String operatorName, String level, String levelName, String consentText,
-                              int days, String redirectUri) {
+                              int days, String redirectUri, String consentTicket) {
+    }
+
+    /** 연결 화면(로그인한 회원): 정보 + 동의 표. 동의할 때 이 표를 보내야 하고, 표에 적힌 단계만 발급해요 */
+    public ConnectInfo consentScreen(long memberId, String clientCode, String requestedLevel, String redirectUri) {
+        ConnectInfo info = connectInfo(clientCode, requestedLevel, redirectUri);
+        long now = System.currentTimeMillis();
+        if (consentTickets.size() > 10_000) consentTickets.values().removeIf(t -> t.expiresAtMs() < now);
+        String ticket = "ct_" + token(24);
+        consentTickets.put(ticket, new ConsentTicket(memberId, clientCode, info.level(), now + CONSENT_TICKET_MS));
+        return new ConnectInfo(info.clientCode(), info.serviceName(), info.operatorName(), info.level(), info.levelName(), info.consentText(),
+                info.days(), info.redirectUri(), ticket);
     }
 
     /** 연결 화면: 에이전트가 요청한 단계(허용 단계 이하, 장바구니 보기 이상)와 동의 문구 */
@@ -277,7 +302,7 @@ public class AgentService {
         String name = (String) c.get("service_name");
         String text = consentText(name, lv);
         return new ConnectInfo(clientCode, name, (String) c.get("operator_name"), lv, "EDIT_CART".equals(lv) ? "장바구니 담기·빼기" : "장바구니 보기",
-                text, GRANT_DEFAULT_DAYS, (String) c.get("redirect_uri"));
+                text, GRANT_DEFAULT_DAYS, (String) c.get("redirect_uri"), null);
     }
 
     static String consentText(String serviceName, String lv) {
@@ -290,10 +315,21 @@ public class AgentService {
     public record Connected(String redirectTo) {
     }
 
-    /** 동의: 위임을 만들고(같은 에이전트의 살아 있는 위임은 "재연결"로 철회) 갱신 토큰을 돌아갈 주소에 붙여 보내요 */
+    /**
+     * 동의: 위임을 만들고(같은 에이전트의 살아 있는 위임은 "재연결"로 철회) 1회용 연결 코드를 돌아갈 주소에 붙여 보내요.
+     * - 단계는 요청 본문이 아니라 동의 표(화면에 보여 준 것)에서 가져와요. 본문 단계가 다르면 거절 (A2)
+     * - 갱신 토큰은 주소에 싣지 않아요: 주소는 브라우저 기록·Referer·로그에 남아서요. 에이전트가 코드 + API 키로 /api/agent/token에서 바꿔 가요 (A1)
+     */
     @Transactional
-    public Connected connect(long memberId, String clientCode, String lv, int days, int dailyLimit, String state) {
-        ConnectInfo info = connectInfo(clientCode, lv, null);
+    public Connected connect(long memberId, String clientCode, String ticket, String bodyLevel, int days, int dailyLimit, String state) {
+        ConsentTicket t = ticket == null ? null : consentTickets.remove(ticket);
+        if (t == null || t.memberId() != memberId || !t.clientCode().equals(clientCode) || t.expiresAtMs() < System.currentTimeMillis()) {
+            throw new BusinessRuleException("동의 화면이 오래됐어요. 연결 화면을 새로 열어 주세요");
+        }
+        if (bodyLevel != null && !bodyLevel.isBlank() && !bodyLevel.equals(t.level())) {
+            throw new BusinessRuleException("동의 화면에서 본 단계와 달라요. 연결 화면을 새로 열어 주세요");
+        }
+        ConnectInfo info = connectInfo(clientCode, t.level(), null);   // 그 사이 에이전트가 정지·단계 하향됐는지 다시 확인
         String mst = jdbc.sql("SELECT status FROM member WHERE member_id = ? FOR UPDATE").param(memberId).query(String.class).single();
         if (!"MEMBER_STATUS.ACTIVE".equals(mst)) throw new BusinessRuleException("정상 상태 회원만 에이전트를 연결할 수 있어요");
         int d = Math.clamp(days, 1, GRANT_MAX_DAYS);
@@ -313,9 +349,23 @@ public class AgentService {
                 VALUES (?, ?, ?, ?, NOW(3), ?, NOW(3) + INTERVAL ? DAY, ?, ?, ?)""")
                 .params(memberId, clientId, crypto.hash("agent-rt:" + refresh), "AGENT_LEVEL." + info.level(), info.consentText(), d, limit, by, by)
                 .update();
+        long now = System.currentTimeMillis();
+        if (connectCodes.size() > 10_000) connectCodes.values().removeIf(c -> c.expiresAtMs() < now);
+        String code = "ac_" + token(32);
+        connectCodes.put(crypto.hash("agent-ac:" + code), new PendingCode(clientId, refresh, now + CONNECT_CODE_MS));
         String sep = info.redirectUri().contains("?") ? "&" : "?";
         String st = state == null ? "" : "&state=" + java.net.URLEncoder.encode(state, StandardCharsets.UTF_8);
-        return new Connected(info.redirectUri() + sep + "refresh_token=" + refresh + st);
+        return new Connected(info.redirectUri() + sep + "code=" + code + st);
+    }
+
+    /** 1회용 연결 코드 → 갱신 토큰 (그 에이전트의 API 키로만, 5분 안, 한 번만) */
+    public String exchangeCode(Caller c, String code) {
+        if (c.clientId() == null) throw new AgentDenied(401, "API 키가 필요해요");
+        PendingCode p = code == null ? null : connectCodes.remove(crypto.hash("agent-ac:" + code));
+        if (p == null || p.clientId() != c.clientId() || p.expiresAtMs() < System.currentTimeMillis()) {
+            throw new AgentDenied(401, "연결 코드가 무효예요 (5분 안에 한 번만, 이 에이전트의 키로만 쓸 수 있어요)");
+        }
+        return p.refreshToken();
     }
 
     public record MyGrant(long grantId, String serviceName, String level, String status, LocalDateTime createdAt, LocalDateTime expiresAt,

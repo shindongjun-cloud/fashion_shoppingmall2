@@ -169,19 +169,22 @@ class GuestOrderTest extends AdminOrderTestBase {
     void 조회_비밀번호를_5번_틀리면_30분_잠기고_잠금이_끝나면_0부터_다시_센다() throws Exception {
         Guest g = guestOrder(1, true);
         TestBrowser b = new TestBrowser(port);
-        for (int i = 1; i <= 4; i++) {
-            assertThat(b.post("/api/guest/lookup", "{\"orderNo\":\"" + g.orderNo() + "\",\"password\":\"wrong" + i + "abc\"}").body()).contains("(" + i + "/5)");
+        // 없는 주문번호·틀림·잠김은 모두 같은 말, 횟수도 안 보여요 (보안 점검 V3)
+        String nobody = b.post("/api/guest/lookup", "{\"orderNo\":\"G00000000-NOPE\",\"password\":\"wrong0abc\"}").body();
+        assertThat(nobody).contains("맞지 않아요");
+        for (int i = 1; i <= 5; i++) {
+            assertThat(b.post("/api/guest/lookup", "{\"orderNo\":\"" + g.orderNo() + "\",\"password\":\"wrong" + i + "abc\"}").body()).isEqualTo(nobody);
         }
-        assertThat(b.post("/api/guest/lookup", "{\"orderNo\":\"" + g.orderNo() + "\",\"password\":\"wrong5abc\"}").body()).contains("30분 동안 잠겼어요");
-        // 잠긴 동안은 맞는 비밀번호도 안 돼요
-        assertThat(b.post("/api/guest/lookup", "{\"orderNo\":\"" + g.orderNo() + "\",\"password\":\"" + LOOKUP_PW + "\"}").body()).contains("분 뒤에 다시");
+        // 잠긴 동안은 맞는 비밀번호도 안 되고, 맞았다는 것도 알려 주지 않아요
+        assertThat(b.post("/api/guest/lookup", "{\"orderNo\":\"" + g.orderNo() + "\",\"password\":\"" + LOOKUP_PW + "\"}").body()).isEqualTo(nobody);
         Map<String, Object> locked = jdbc.queryForMap("SELECT lookup_fail_count, lookup_locked_at FROM guest WHERE guest_id = ?", g.guestId());
         assertThat(((Number) locked.get("lookup_fail_count")).intValue()).isEqualTo(5);
         assertThat(locked.get("lookup_locked_at")).isNotNull();
 
-        // 31분 지난 것으로: 첫 시도에서 0부터 → 한 번 틀리면 1/5
+        // 31분 지난 것으로: 첫 시도에서 0부터 → 한 번 틀리면 1
         jdbc.update("UPDATE guest SET lookup_locked_at = NOW(3) - INTERVAL 31 MINUTE WHERE guest_id = ?", g.guestId());
-        assertThat(b.post("/api/guest/lookup", "{\"orderNo\":\"" + g.orderNo() + "\",\"password\":\"again1abc\"}").body()).contains("(1/5)");
+        assertThat(b.post("/api/guest/lookup", "{\"orderNo\":\"" + g.orderNo() + "\",\"password\":\"again1abc\"}").body()).isEqualTo(nobody);
+        assertThat(jdbc.queryForObject("SELECT lookup_fail_count FROM guest WHERE guest_id = ?", Integer.class, g.guestId())).isEqualTo(1);
         lookup(g.orderNo(), LOOKUP_PW);
         Map<String, Object> after = jdbc.queryForMap("SELECT lookup_fail_count, lookup_locked_at FROM guest WHERE guest_id = ?", g.guestId());
         assertThat(((Number) after.get("lookup_fail_count")).intValue()).isZero();
@@ -251,7 +254,8 @@ class GuestOrderTest extends AdminOrderTestBase {
         assertThat(m.b().post("/api/me/guest-orders/claim", "{\"orderNo\":\"" + pending.orderNo() + "\",\"password\":\"" + LOOKUP_PW + "\"}").body())
                 .contains("결제한 주문만");
         // 틀린 비밀번호는 조회와 같은 실패 횟수를 써요
-        assertThat(m.b().post("/api/me/guest-orders/claim", "{\"orderNo\":\"" + g.orderNo() + "\",\"password\":\"wrong1abc\"}").body()).contains("(1/5)");
+        assertThat(m.b().post("/api/me/guest-orders/claim", "{\"orderNo\":\"" + g.orderNo() + "\",\"password\":\"wrong1abc\"}").body()).contains("맞지 않아요");
+        assertThat(jdbc.queryForObject("SELECT lookup_fail_count FROM guest WHERE guest_id = ?", Integer.class, g.guestId())).isEqualTo(1);
         // 비회원 세션으로는 가져오기를 부를 수 없어요(회원만)
         assertThat(guestLook.post("/api/me/guest-orders/claim", "{\"orderNo\":\"" + g.orderNo() + "\",\"password\":\"" + LOOKUP_PW + "\"}").statusCode())
                 .isEqualTo(401);

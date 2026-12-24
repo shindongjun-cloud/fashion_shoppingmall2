@@ -160,7 +160,8 @@ public class SecurityConfig {
                 // AI 에이전트: 에이전트 API는 키·토큰을 AgentService가 직접 확인해요 / 회원 연결 / 관리자(최고 관리자는 AgentService가 확인)
                 .requestMatchers(HttpMethod.GET, "/api/agent/products", "/api/agent/products/*", "/api/agent/cart").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/agent/token", "/api/agent/cart/items", "/api/agent/cart/remove").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/agent-connect/*").permitAll()
+                // 연결 화면도 로그인한 회원만: 동의 표(consentTicket)를 그 회원에게 묶어요 (2026-12-24 보안 점검 2차 A2)
+                .requestMatchers(HttpMethod.GET, "/api/agent-connect/*").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/agent-connect/*").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.GET, "/api/me/agents").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/me/agents/*/revoke").hasRole("CUSTOMER")
@@ -202,6 +203,7 @@ public class SecurityConfig {
     private static boolean loginArea(String uri) {
         return "/api/me".equals(uri) || uri.startsWith("/api/me/") || uri.startsWith("/api/admin/") || uri.startsWith("/api/cart")
                 || uri.startsWith("/api/checkout") || uri.startsWith("/api/orders") || uri.startsWith("/api/payments")
+                || uri.startsWith("/api/agent-connect/")
                 || uri.startsWith("/api/claims") || uri.startsWith("/api/guest");
     }
 

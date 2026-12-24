@@ -4,7 +4,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -27,16 +26,15 @@ public class MyAccountController {
     private final CustomerSessionService sessions;
     private final ShopMailer mailer;
     private final PhoneVerificationService phones;
-    private final boolean showCodeOnScreen;
 
+    // 인증 코드는 응답에 담지 않고 메일·문자(데모: Mailpit)로만 보내요 (2026-12-24 보안 점검 V1)
     public MyAccountController(MyAccountService my, CustomerAccountService accounts, CustomerSessionService sessions, ShopMailer mailer,
-                               PhoneVerificationService phones, @Value("${shop.mail.show-code-on-screen:false}") boolean showCodeOnScreen) {
+                               PhoneVerificationService phones) {
         this.my = my;
         this.accounts = accounts;
         this.sessions = sessions;
         this.mailer = mailer;
         this.phones = phones;
-        this.showCodeOnScreen = showCodeOnScreen;
     }
 
     public record PasswordForm(String current, String next) {
@@ -54,8 +52,7 @@ public class MyAccountController {
     @PostMapping("/api/me/phone/code")
     public java.util.Map<String, Object> phoneCode(@AuthenticationPrincipal CustomerPrincipal me, @RequestBody PhoneForm f,
                                                   jakarta.servlet.http.HttpServletRequest http) {
-        return AuthController.phoneSent(phones.send(f.phone(), "CHANGE_PHONE", me.memberId(), CustomerSessionService.maskIp(http.getRemoteAddr())),
-                showCodeOnScreen);
+        return AuthController.phoneSent(phones.send(f.phone(), "CHANGE_PHONE", me.memberId(), CustomerSessionService.maskIp(http.getRemoteAddr())));
     }
 
     /** 휴대폰 변경: 새 번호로 받은 인증번호를 먼저 확인해야 해요 (/api/auth/phone/verify) */
@@ -71,8 +68,8 @@ public class MyAccountController {
     @PostMapping("/api/me/email/code")
     public Map<String, Object> emailCode(@AuthenticationPrincipal CustomerPrincipal me, @RequestBody EmailForm f) {
         var sent = my.requestEmailChange(me.memberId(), f.email());
-        mailer.sendAccountCode(CustomerAccountService.normalizeEmail(f.email()), "이메일 변경", sent.demoCode());
-        return codeResponse(sent.verificationId(), sent.demoCode());
+        mailer.sendAccountCode(CustomerAccountService.normalizeEmail(f.email()), "이메일 변경", sent.code());
+        return codeResponse(sent.verificationId());
     }
 
     @PostMapping("/api/me/email")
@@ -120,40 +117,40 @@ public class MyAccountController {
     public record FindIdForm(String name, String email) {
     }
 
-    /** 맞으면 가린 아이디를 화면에 보여 주고 메일로도 보내요. 안 맞으면 "찾지 못했어요" */
+    /**
+     * 맞으면 가린 아이디를 가입 이메일로만 보내요. 화면 응답은 맞든 틀리든 똑같아요
+     * (2026-12-24 보안 점검 V3: 응답으로 회원인지·아이디 일부를 알려 주면 아이디를 모을 수 있어요)
+     */
     @PostMapping("/api/auth/find-id")
     public Map<String, Object> findId(@RequestBody FindIdForm f) {
-        var id = my.findLoginId(f.name(), f.email());
-        id.ifPresent(masked -> mailer.sendLoginId(CustomerAccountService.normalizeEmail(f.email()), masked));
-        Map<String, Object> r = new HashMap<>();
-        r.put("found", id.isPresent());
-        r.put("maskedLoginId", id.orElse(null));
-        return r;
+        my.findLoginId(f.name(), f.email()).ifPresent(masked -> mailer.sendLoginId(CustomerAccountService.normalizeEmail(f.email()), masked));
+        return Map.of("sent", true);
     }
 
-    public record ResetForm(String loginId, String email, Long verificationId, String code, String password) {
+    public record ResetForm(String loginId, String email, String code, String password) {
     }
 
-    /** 코드 요청: 회원이 아니어도 같은 응답 모양이에요(verificationId만 없어요) */
+    /**
+     * 코드 요청: 회원이든 아니든, 1분 안에 다시 눌렀든 응답이 똑같아요(인증ID도 주지 않아요).
+     * 2026-12-24 보안 점검 V1·V3: 응답에 코드나 인증ID가 있으면 회원인지 알 수 있거나 계정을 빼앗을 수 있어요
+     */
     @PostMapping("/api/auth/password-reset/code")
     public Map<String, Object> resetCode(@RequestBody ResetForm f) {
-        var sent = my.requestPasswordReset(f.loginId(), f.email());
-        sent.ifPresent(s -> mailer.sendAccountCode(CustomerAccountService.normalizeEmail(f.email()), "비밀번호 재설정", s.demoCode()));
-        return sent.map(s -> codeResponse(s.verificationId(), s.demoCode()))
-                .orElseGet(() -> { Map<String, Object> r = new HashMap<>(); r.put("verificationId", null); r.put("expiresInSeconds", 600); return r; });
+        my.requestPasswordReset(f.loginId(), f.email())
+                .ifPresent(s -> mailer.sendAccountCode(CustomerAccountService.normalizeEmail(f.email()), "비밀번호 재설정", s.code()));
+        return Map.of("expiresInSeconds", 600);
     }
 
+    /** 아이디 + 이메일 + 메일로 받은 코드 + 새 비밀번호. 틀린 곳이 어디든 같은 안내예요 */
     @PostMapping("/api/auth/password-reset")
     public void reset(@RequestBody ResetForm f) {
-        if (f.verificationId() == null) throw new com.fashionshop.common.error.BusinessRuleException("아이디와 이메일을 확인하고 코드를 다시 받아 주세요");
-        my.resetPassword(f.verificationId(), f.email(), f.code(), f.password());
+        my.resetPassword(f.loginId(), f.email(), f.code(), f.password());
     }
 
-    private Map<String, Object> codeResponse(long verificationId, String code) {
+    private static Map<String, Object> codeResponse(long verificationId) {
         Map<String, Object> r = new HashMap<>();
         r.put("verificationId", verificationId);
         r.put("expiresInSeconds", 600);
-        if (showCodeOnScreen) r.put("demoCode", code);   // 개발용: 실제 메일이 없어서 화면에 보여 줘요
         return r;
     }
 }

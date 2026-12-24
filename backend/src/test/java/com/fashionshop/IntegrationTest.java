@@ -11,6 +11,8 @@ import org.testcontainers.utility.MountableFile;
  * shop_owner(Flyway) / shop_app(앱) 두 계정으로 접속해요. 모든 테스트가 컨테이너 하나를 같이 써요.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// 테스트는 모두 127.0.0.1에서 와요. 속도 제한은 끄고, RateLimitTest가 자기 @TestPropertySource로 다시 켜요(하위 클래스 설정이 이겨요)
+@org.springframework.test.context.TestPropertySource(properties = "shop.rate-limit.enabled=false")
 public abstract class IntegrationTest {
 
     @org.springframework.beans.factory.annotation.Autowired

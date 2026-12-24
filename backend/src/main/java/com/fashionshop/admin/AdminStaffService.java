@@ -37,7 +37,8 @@ public class AdminStaffService {
     }
 
     public record StaffRow(long adminId, String email, String name, String department, String roleName, boolean superAdmin, String status,
-                           int failCount, LocalDateTime lockedAt, LocalDateTime lastLoginAt, LocalDateTime tempExpiresAt, boolean me) {
+                           int failCount, LocalDateTime lockedAt, LocalDateTime lastLoginAt, LocalDateTime tempExpiresAt, boolean me,
+                           LocalDateTime autoUnlockAt) {
     }
 
     @Transactional(readOnly = true)
@@ -45,12 +46,14 @@ public class AdminStaffService {
         requireSuper(admin);
         return jdbc.sql("""
                 SELECT a.admin_id, a.login_email, a.admin_name, a.department_name, r.role_name, IFNULL(r.is_super_admin, 0), a.status,
-                       a.fail_count, a.locked_at, a.last_login_at, a.temp_password_expires_at
+                       a.fail_count, a.locked_at, a.last_login_at, a.temp_password_expires_at, """ + sessions.autoUnlockAtSql() + """
+
                   FROM admin a LEFT JOIN admin_role r ON r.role_id = a.role_id
                  WHERE a.admin_type = 'ADMIN_TYPE.STAFF' ORDER BY a.status = 'ADMIN_STATUS.LOCKED' DESC, a.admin_id""")
                 .query((rs, i) -> new StaffRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getBoolean(6),
                         rs.getString(7).substring("ADMIN_STATUS.".length()), rs.getInt(8), rs.getObject(9, LocalDateTime.class),
-                        rs.getObject(10, LocalDateTime.class), rs.getObject(11, LocalDateTime.class), rs.getLong(1) == admin.adminId()))
+                        rs.getObject(10, LocalDateTime.class), rs.getObject(11, LocalDateTime.class), rs.getLong(1) == admin.adminId(),
+                        rs.getObject(12, LocalDateTime.class)))
                 .list();
     }
 

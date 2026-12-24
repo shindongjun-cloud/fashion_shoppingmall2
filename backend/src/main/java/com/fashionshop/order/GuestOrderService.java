@@ -43,7 +43,8 @@ public class GuestOrderService {
     static final Pattern PASSWORD = Pattern.compile("^(?=.*[A-Za-z])(?=.*[0-9]).{8,20}$");
     static final Pattern PHONE = Pattern.compile("^01[016789][0-9]{7,8}$");
     static final Pattern ZIP = Pattern.compile("^[0-9]{5}$");
-    static final String WRONG = "주문번호 또는 조회 비밀번호가 맞지 않아요";
+    /** 실패하면 언제나 이 말: 없는 주문번호·틀림·잠김을 구별하지 않아요 (2026-12-24 보안 점검 V3, 횟수도 보여 주지 않아요) */
+    static final String WRONG = "주문번호 또는 조회 비밀번호가 맞지 않아요. " + FAIL_LIMIT + "번 틀리면 " + LOCK_MINUTES + "분 동안 잠겨요";
 
     private final JdbcClient jdbc;
     private final OrderService orders;
@@ -58,7 +59,11 @@ public class GuestOrderService {
         this.cart = cart;
         this.crypto = crypto;
         this.passwordEncoder = passwordEncoder;
+        this.dummyHash = passwordEncoder.encode("dummy-guest-password-for-timing");
     }
+
+    /** 없는 주문번호도 비밀번호 확인과 같은 시간이 걸리게 (응답 시간으로 주문번호가 있는지 알 수 없게) */
+    private final String dummyHash;
 
     // ================================================================ 주문서
 
@@ -200,16 +205,19 @@ public class GuestOrderService {
                        TIMESTAMPDIFF(MINUTE, NOW(3), g.lookup_locked_at + INTERVAL %d MINUTE) + 1 AS minutes_left
                   FROM orders o JOIN guest g ON g.guest_id = o.customer_id
                  WHERE o.order_no = ? AND o.orderer_type = 'CUSTOMER_TYPE.GUEST' FOR UPDATE""".formatted(LOCK_MINUTES, LOCK_MINUTES))
-                .param(no).query().listOfRows().stream().findFirst()
-                .orElseThrow(() -> new BusinessRuleException(WRONG));
+                .param(no).query().listOfRows().stream().findFirst().orElse(null);
+        if (g == null) {
+            passwordEncoder.matches(password == null ? "" : password, dummyHash);
+            throw new BusinessRuleException(WRONG);
+        }
         long guestId = ((Number) g.get("guest_id")).longValue();
         String by = "CUSTOMER:" + guestId;
-        if ("GUEST_STATUS.DESTROYED".equals(g.get("status"))) throw new BusinessRuleException("보관 기간이 지나 조회할 수 없는 주문이에요. 고객센터로 문의해 주세요");
-        if ("GUEST_STATUS.CLAIMED".equals(g.get("status"))) throw new BusinessRuleException("회원 계정으로 옮긴 주문이에요. 그 계정으로 로그인해서 주문 내역에서 보세요");
         int fails = ((Number) g.get("lookup_fail_count")).intValue();
         if (g.get("lookup_locked_at") != null) {
             if (((Number) g.get("locked")).intValue() == 1) {
-                throw new BusinessRuleException("조회 비밀번호를 " + FAIL_LIMIT + "번 틀려서 잠겼어요. " + g.get("minutes_left") + "분 뒤에 다시 해 주세요");
+                // 잠김(C-98): 비밀번호를 확인하지 않고 같은 말 (맞는지 알려 주면 잠금이 소용없어요)
+                passwordEncoder.matches(password == null ? "" : password, dummyHash);
+                throw new BusinessRuleException(WRONG);
             }
             fails = 0;   // 잠금이 끝났어요: 0부터 다시
             jdbc.sql("UPDATE guest SET lookup_fail_count = 0, lookup_locked_at = NULL, updated_by = ? WHERE guest_id = ?").params(by, guestId).update();
@@ -218,9 +226,11 @@ public class GuestOrderService {
             int next = fails + 1;
             jdbc.sql("UPDATE guest SET lookup_fail_count = ?, lookup_locked_at = IF(? >= ?, NOW(3), NULL), updated_by = ? WHERE guest_id = ?")
                     .params(next, next, FAIL_LIMIT, by, guestId).update();
-            throw new BusinessRuleException(next >= FAIL_LIMIT ? "조회 비밀번호를 " + FAIL_LIMIT + "번 틀려서 " + LOCK_MINUTES + "분 동안 잠겼어요"
-                    : WRONG + " (" + next + "/" + FAIL_LIMIT + ")");
+            throw new BusinessRuleException(WRONG);
         }
+        // 보관 끝·회원으로 옮김은 비밀번호가 맞을 때만 알려요 (주문번호만으로 상태를 알 수 없게)
+        if ("GUEST_STATUS.DESTROYED".equals(g.get("status"))) throw new BusinessRuleException("보관 기간이 지나 조회할 수 없는 주문이에요. 고객센터로 문의해 주세요");
+        if ("GUEST_STATUS.CLAIMED".equals(g.get("status"))) throw new BusinessRuleException("회원 계정으로 옮긴 주문이에요. 그 계정으로 로그인해서 주문 내역에서 보세요");
         if (fails > 0) jdbc.sql("UPDATE guest SET lookup_fail_count = 0, updated_by = ? WHERE guest_id = ?").params(by, guestId).update();
         return guestId;
     }

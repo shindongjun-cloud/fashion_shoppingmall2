@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router'
 import { ApiError, fetchSignupTerms, sendSignupCode, signup, type Terms } from '../api/auth'
 import PhoneVerify from '../components/PhoneVerify'
+import DemoMailboxHint from '../components/DemoMailboxHint'
 import { useAuth } from '../auth/AuthContext'
 
 type Field = 'email' | 'code' | 'name' | 'birthDate' | 'phone' | 'loginId' | 'password' | 'password2' | 'agree'
@@ -85,9 +86,7 @@ export default function SignupPage() {
       const r = await sendSignupCode(f.email.trim())
       setVerificationId(r.verificationId)
       setErrors({})
-      setCodeInfo(r.demoCode
-        ? `[데모] 실제 메일은 보내지 않아요. 인증 코드: ${r.demoCode} (10분 안에 입력)`
-        : '인증 코드를 메일로 보냈어요. 10분 안에 입력해 주세요.')
+      setCodeInfo('인증 코드를 메일로 보냈어요. 10분 안에 입력해 주세요.')
     } catch (e) {
       showServerProblems(e instanceof ApiError ? e.problems : ['인증 코드를 보내지 못했어요'])
     } finally {
@@ -147,6 +146,7 @@ export default function SignupPage() {
         </div>
         {fieldError('email')}
         {codeInfo && <p className="field-info">{codeInfo}</p>}
+        {codeInfo && <DemoMailboxHint what="인증 코드" />}
       </div>
       {verificationId != null && (
         <button type="button" className="link small" onClick={() => { setVerificationId(null); setCodeInfo(null) }}>이메일 바꾸기</button>

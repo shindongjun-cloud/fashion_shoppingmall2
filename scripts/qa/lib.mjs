@@ -44,12 +44,35 @@ export function demoCustomerId() {
   return id;
 }
 
-/** 관리자 로그인 (demo: 비밀번호 + 화면에 보이는 인증번호) */
+export const DEMO_ADMIN_EMAIL = 'admin1@example.com';
+const MAILPIT = process.env.MAILPIT_URL || 'http://localhost:8025';
+
+/**
+ * 데모 메일함(Mailpit)에서 since 뒤에 to로 온 메일 중 제목에 word가 있는 것의 6자리 숫자.
+ * 2026-12-24 보안 점검 뒤 인증번호가 화면에 없어서, 사람처럼 메일함에서 꺼내요 (번호는 출력하지 않아요)
+ */
+export async function mailCode(to, word, since, timeoutMs = 15000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const r = await fetch(MAILPIT + '/api/v1/messages?limit=20').then((x) => x.json()).catch(() => null);
+    const hit = r?.messages?.find((m) => new Date(m.Created).getTime() >= since - 1000
+      && m.To?.some((t) => t.Address?.toLowerCase() === to.toLowerCase()) && m.Subject?.includes(word));
+    const code = hit?.Subject?.match(/(\d{6})/)?.[1];
+    if (code) return code;
+    await new Promise((res) => setTimeout(res, 500));
+  }
+  throw new Error(`데모 메일함에서 "${word}" 메일을 찾지 못했어요 (docker compose up -d로 Mailpit이 켜져 있나요?)`);
+}
+
+/** 관리자 로그인 (demo: 이메일 + 비밀번호 + 데모 메일함으로 온 인증번호) */
 export async function adminLogin(page, port) {
   await page.goto(base(port) + '/admin/login'); await page.waitForTimeout(800);
+  await page.fill('input[autocomplete=username]', DEMO_ADMIN_EMAIL);
   await page.fill('input[type=password]', env('DEMO_ADMIN_PASSWORD'));
-  await page.click('text=인증번호 받기'); await page.locator('.demo-code b').waitFor();
-  await page.fill('input[autocomplete=one-time-code]', await page.locator('.demo-code b').innerText());
+  const since = Date.now();
+  await page.click('text=인증번호 받기');
+  const code = await mailCode(DEMO_ADMIN_EMAIL, '관리자 로그인 인증번호', since);
+  await page.fill('input[autocomplete=one-time-code]', code);
   await Promise.all([page.waitForURL(/\/admin\/orders/), page.click('button.btn-main')]);
 }
 

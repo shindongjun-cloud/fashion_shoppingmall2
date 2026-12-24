@@ -39,18 +39,15 @@ public class AuthController {
     private final ShopMailer mailer;
     private final PhoneVerificationService phones;
     private final boolean secureCookie;
-    /** 데모에서만 true: 인증 코드를 응답에도 담아 화면에 보여 줘요 (application-demo.yml) */
-    private final boolean showCodeOnScreen;
 
+    // 인증 코드는 응답에 절대 담지 않아요. 메일·문자(데모: Mailpit 메일함)로만 가요 (2026-12-24 보안 점검 V1: 응답에 코드가 있으면 남의 계정 탈취)
     public AuthController(CustomerAccountService accounts, CustomerSessionService sessions, ShopMailer mailer, PhoneVerificationService phones,
-                          @Value("${shop.cookie.secure:false}") boolean secureCookie,
-                          @Value("${shop.mail.show-code-on-screen:false}") boolean showCodeOnScreen) {
+                          @Value("${shop.cookie.secure:false}") boolean secureCookie) {
         this.accounts = accounts;
         this.sessions = sessions;
         this.mailer = mailer;
         this.phones = phones;
         this.secureCookie = secureCookie;
-        this.showCodeOnScreen = showCodeOnScreen;
     }
 
     /** 화면이 처음 쓰기 요청을 하기 전에 불러서 CSRF 쿠키(XSRF-TOKEN)를 받아요 */
@@ -76,9 +73,6 @@ public class AuthController {
         }
         var code = accounts.requestSignupCode(email);
         mailer.sendSignupCode(email, code.code());
-        if (showCodeOnScreen) {
-            return Map.of("verificationId", code.verificationId(), "expiresInSeconds", 600, "demoCode", code.code());
-        }
         return Map.of("verificationId", code.verificationId(), "expiresInSeconds", 600);
     }
 
@@ -90,17 +84,15 @@ public class AuthController {
     public record PhoneCodeRequest(String phone) {
     }
 
-    /** 가입용 휴대폰 인증번호 보내기 (데모: 가짜 문자). 응답에는 인증ID만, 데모는 번호도 */
+    /** 가입용 휴대폰 인증번호 보내기 (데모: 가짜 문자 → Mailpit). 응답에는 인증ID만 */
     @PostMapping("/api/auth/phone/code")
     public Map<String, Object> sendPhoneCode(@RequestBody PhoneCodeRequest req, HttpServletRequest http) {
         var sent = phones.send(req.phone(), "SIGNUP", null, CustomerSessionService.maskIp(http.getRemoteAddr()));
-        return phoneSent(sent, showCodeOnScreen);
+        return phoneSent(sent);
     }
 
-    static Map<String, Object> phoneSent(PhoneVerificationService.Sent sent, boolean showCode) {
-        return showCode
-                ? Map.of("verificationId", sent.verificationId(), "expiresInSeconds", PhoneVerificationService.CODE_MINUTES * 60, "demoCode", sent.code())
-                : Map.of("verificationId", sent.verificationId(), "expiresInSeconds", PhoneVerificationService.CODE_MINUTES * 60);
+    static Map<String, Object> phoneSent(PhoneVerificationService.Sent sent) {
+        return Map.of("verificationId", sent.verificationId(), "expiresInSeconds", PhoneVerificationService.CODE_MINUTES * 60);
     }
 
     public record PhoneVerifyRequest(long verificationId, String phone, String code) {

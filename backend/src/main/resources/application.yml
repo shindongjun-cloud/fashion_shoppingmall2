@@ -37,6 +37,9 @@ server:
       protocol-header: x-forwarded-proto
 
 shop:
+  # 요청 속도 제한(RateLimitFilter): IP마다 로그인 1분 10번, 인증번호 1분 5번, 모든 API 1분 600번 등. 넘으면 429
+  rate-limit:
+    enabled: ${SHOP_RATE_LIMIT_ENABLED:true}
   crypto:
     enc-key: ${SHOP_ENC_KEY}
     hash-key: ${SHOP_HASH_KEY}

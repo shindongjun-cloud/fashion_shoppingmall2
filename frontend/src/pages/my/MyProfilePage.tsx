@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import DemoMailboxHint from '../../components/DemoMailboxHint'
 import PhoneVerify from '../../components/PhoneVerify'
 import { useAuth } from '../../auth/AuthContext'
 import { ApiError } from '../../api/auth'
@@ -30,13 +31,13 @@ function ProfileForm() {
   const [msg, setMsg] = useState<Msg>(null)
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [next2, setNext2] = useState('')
   const [phone, setPhone] = useState(''); const [phoneVid, setPhoneVid] = useState<number | null>(null)
-  const [email, setEmail] = useState(''); const [vid, setVid] = useState<number | null>(null); const [code, setCode] = useState(''); const [demo, setDemo] = useState<string | null>(null)
+  const [email, setEmail] = useState(''); const [vid, setVid] = useState<number | null>(null); const [code, setCode] = useState('')
   if (!me) return null
   const run = (p: () => Promise<string>) => {
     setBusy(true); setMsg(null)
     p().then((t) => setMsg({ ok: true, text: t }), (e) => setMsg({ ok: false, text: errText(e) })).finally(() => setBusy(false))
   }
-  const toggle = (k: typeof open) => { setOpen((o) => (o === k ? null : k)); setVid(null); setDemo(null); setCode(''); setMsg(null) }
+  const toggle = (k: typeof open) => { setOpen((o) => (o === k ? null : k)); setVid(null); setCode(''); setMsg(null) }
   const change = (k: NonNullable<typeof open>) => (
     <button type="button" className="my-btn-line" onClick={() => toggle(k)}>{open === k ? '닫기' : '변경'}</button>
   )
@@ -69,7 +70,7 @@ function ProfileForm() {
         {open === 'phone' && (
           <Panel>
             <PhoneVerify phone={phone} onPhone={setPhone} verifiedId={phoneVid} onVerified={setPhoneVid} change />
-            <small>새 번호로 받은 인증번호를 확인해야 바꿀 수 있어요. 데모라 실제 문자 대신 화면과 데모 메일함에 보여 줘요.</small>
+            <small>새 번호로 받은 인증번호를 확인해야 바꿀 수 있어요. 데모라 실제 문자 대신 데모 메일함으로 가요.</small>
             <button type="button" className="btn-main" disabled={busy || phoneVid == null} onClick={() => run(async () => {
               setMe(await changePhone(phone.trim(), phoneVid!)); setPhone(''); setPhoneVid(null); setOpen(null); return '휴대폰 번호를 바꿨어요'
             })}>휴대전화 바꾸기</button>
@@ -81,10 +82,10 @@ function ProfileForm() {
             <label>새 이메일<input type="email" value={email} disabled={vid !== null} onChange={(e) => setEmail(e.target.value)} /></label>
             {vid === null ? (
               <button type="button" className="btn-main" disabled={busy || !email.trim()} onClick={() => run(async () => {
-                const r = await sendEmailChangeCode(email.trim()); setVid(r.verificationId); setDemo(r.demoCode ?? null); return '새 이메일로 확인 코드를 보냈어요 (10분 안에 입력)'
+                const r = await sendEmailChangeCode(email.trim()); setVid(r.verificationId); return '새 이메일로 확인 코드를 보냈어요 (10분 안에 입력)'
               })}>확인 코드 받기</button>
             ) : (<>
-              {demo && <small>데모 모드: 메일 대신 화면에 보여 줘요 → <b>{demo}</b></small>}
+              {vid != null && <DemoMailboxHint what="확인 코드" />}
               <label>확인 코드 6자리<input value={code} inputMode="numeric" maxLength={6} onChange={(e) => setCode(e.target.value)} /></label>
               <button type="button" className="btn-main" disabled={busy || code.length !== 6} onClick={() => run(async () => {
                 setMe(await changeEmail(email.trim(), vid, code)); setOpen(null); setEmail(''); setVid(null); return '이메일을 바꿨어요'

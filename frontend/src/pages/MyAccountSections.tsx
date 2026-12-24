@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import DemoMailboxHint from '../components/DemoMailboxHint'
 import { Link } from 'react-router'
 import PhoneVerify from '../components/PhoneVerify'
 import DeliveryRequestSelect from '../components/DeliveryRequestSelect'
@@ -33,9 +34,9 @@ export function AccountBox() {
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [next2, setNext2] = useState('')
   const [phone, setPhone] = useState('')
   const [phoneVid, setPhoneVid] = useState<number | null>(null)
-  const [email, setEmail] = useState(''); const [vid, setVid] = useState<number | null>(null); const [code, setCode] = useState(''); const [demo, setDemo] = useState<string | null>(null)
+  const [email, setEmail] = useState(''); const [vid, setVid] = useState<number | null>(null); const [code, setCode] = useState('')
   if (!me) return null
-  const toggle = (k: typeof open) => { setOpen((o) => (o === k ? null : k)); setVid(null); setDemo(null); setCode('') }
+  const toggle = (k: typeof open) => { setOpen((o) => (o === k ? null : k)); setVid(null); setCode('') }
   return (
     <section className="my-account">
       <h2>계정 관리</h2>
@@ -62,7 +63,7 @@ export function AccountBox() {
       {open === 'phone' && (
         <div className="claim-panel">
           <PhoneVerify phone={phone} onPhone={setPhone} verifiedId={phoneVid} onVerified={setPhoneVid} change />
-          <p className="hint small">새 번호로 받은 인증번호를 확인해야 바꿀 수 있어요. 데모라 실제 문자 대신 화면과 데모 메일함에 보여 줘요.</p>
+          <p className="hint small">새 번호로 받은 인증번호를 확인해야 바꿀 수 있어요. 데모라 실제 문자 대신 데모 메일함으로 가요.</p>
           <button type="button" className="btn-main" disabled={busy || phoneVid == null} onClick={() => run(async () => {
             setMe(await changePhone(phone.trim(), phoneVid!)); setPhone(''); setPhoneVid(null); setOpen(null); return '휴대폰 번호를 바꿨어요'
           })}>바꾸기</button>
@@ -73,10 +74,10 @@ export function AccountBox() {
           <label className="claim-field">새 이메일<input type="email" value={email} disabled={vid !== null} onChange={(e) => setEmail(e.target.value)} /></label>
           {vid === null ? (
             <button type="button" className="btn-main" disabled={busy || !email.trim()} onClick={() => run(async () => {
-              const r = await sendEmailChangeCode(email.trim()); setVid(r.verificationId); setDemo(r.demoCode ?? null); return '새 이메일로 확인 코드를 보냈어요 (10분 안에 입력)'
+              const r = await sendEmailChangeCode(email.trim()); setVid(r.verificationId); return '새 이메일로 확인 코드를 보냈어요 (10분 안에 입력)'
             })}>코드 받기</button>
           ) : (<>
-            {demo && <p className="hint">데모 모드: 메일 대신 화면에 보여 줘요 → <b>{demo}</b></p>}
+            {vid != null && <DemoMailboxHint what="확인 코드" />}
             <label className="claim-field">확인 코드 6자리<input value={code} inputMode="numeric" maxLength={6} onChange={(e) => setCode(e.target.value)} /></label>
             <button type="button" className="btn-main" disabled={busy || code.length !== 6} onClick={() => run(async () => {
               setMe(await changeEmail(email.trim(), vid, code)); setOpen(null); setEmail(''); setVid(null); return '이메일을 바꿨어요'

@@ -22,7 +22,7 @@ import com.fashionshop.demo.agent.AgentTools.Exchange;
  * 이 부품이 "바깥 에이전트 서비스" 역할을 해요:
  *  - 데모 에이전트를 처음 쓸 때 등록 → 승인 → API 키 발급 (기존 AgentService 그대로, 처리자 = 최고 관리자)
  *  - API 키는 서버 메모리에만 두고 브라우저에는 앞부분만 보여 줘요. 서버를 다시 켜면 새 키를 받아요(옛 키는 7일 유예)
- *  - 회원이 동의해서 받은 갱신 토큰 → 접근 토큰을 회원마다 메모리에 들고, AgentTools로 공개 에이전트 API를 불러요
+ *  - 회원이 동의해서 받은 1회용 연결 코드 → (API 키로 바꿔) 갱신 토큰 → 접근 토큰을 회원마다 메모리에 들고, AgentTools로 공개 에이전트 API를 불러요
  */
 @Service
 public class DemoAgentPlayground {
@@ -30,7 +30,8 @@ public class DemoAgentPlayground {
     public static final String SERVICE_NAME = "SLOW ARCHIVE 쇼핑 도우미(데모)";
     public static final String REDIRECT_URI = "https://agent-demo.example.com/callback";
 
-    private static final Pattern REFRESH = Pattern.compile("[?&]refresh_token=(rt_[A-Za-z0-9_-]+)");
+    private static final Pattern CODE = Pattern.compile("[?&]code=(ac_[A-Za-z0-9_-]+)");
+    private static final Pattern REFRESH = Pattern.compile("\"refreshToken\"\\s*:\\s*\"(rt_[^\"]+)\"");
     private static final Pattern ACCESS = Pattern.compile("\"accessToken\"\\s*:\\s*\"(at_[^\"]+)\"");
 
     private final AgentService agents;
@@ -43,7 +44,8 @@ public class DemoAgentPlayground {
     private String apiKey;
     private final Map<Long, Session> sessions = new ConcurrentHashMap<>();
 
-    record Session(String refreshToken, String accessToken) {
+    /** code = 아직 안 바꾼 1회용 연결 코드(바꾸면 null), refreshToken·accessToken = 바꾼 뒤 */
+    record Session(String code, String refreshToken, String accessToken) {
     }
 
     public DemoAgentPlayground(AgentService agents, AgentTools tools, JdbcClient jdbc,
@@ -64,16 +66,16 @@ public class DemoAgentPlayground {
     }
 
     /**
-     * 회원 동의 결과 받기. 실제 서비스라면 브라우저가 에이전트 주소(redirectTo)로 넘어가고 에이전트 서버가 갱신 토큰을 받아요.
-     * 체험에서는 그 주소를 화면이 넘겨줘요.
+     * 회원 동의 결과 받기. 실제 서비스라면 브라우저가 에이전트 주소(redirectTo)로 넘어가고 에이전트 서버가 1회용 연결 코드를 받아요.
+     * 체험에서는 그 주소를 화면이 넘겨줘요. 코드는 ② 토큰 받기에서 API 키와 함께 갱신 토큰으로 바꿔요
      */
     public Status receive(long memberId, String redirectTo) {
         ready();
-        Matcher m = REFRESH.matcher(redirectTo == null ? "" : redirectTo);
+        Matcher m = CODE.matcher(redirectTo == null ? "" : redirectTo);
         if (redirectTo == null || !redirectTo.startsWith(REDIRECT_URI) || !m.find()) {
-            throw new BusinessRuleException("데모 에이전트의 돌아갈 주소와 갱신 토큰이 아니에요");
+            throw new BusinessRuleException("데모 에이전트의 돌아갈 주소와 연결 코드가 아니에요");
         }
-        sessions.put(memberId, new Session(m.group(1), null));
+        sessions.put(memberId, new Session(m.group(1), null, null));
         return status(memberId);
     }
 
@@ -81,9 +83,14 @@ public class DemoAgentPlayground {
         ready();
         Session s = sessions.get(memberId);
         if (s == null) throw new BusinessRuleException("먼저 ① 연결에 동의해 주세요");
-        Exchange ex = tools.token(apiKey, s.refreshToken());
-        Matcher m = ACCESS.matcher(ex.responseBody() == null ? "" : ex.responseBody());
-        if (ex.status() == 200 && m.find()) sessions.put(memberId, new Session(s.refreshToken(), m.group(1)));
+        Exchange ex = s.refreshToken() == null ? tools.exchangeCode(apiKey, s.code()) : tools.token(apiKey, s.refreshToken());
+        String body = ex.responseBody() == null ? "" : ex.responseBody();
+        Matcher m = ACCESS.matcher(body);
+        if (ex.status() == 200 && m.find()) {
+            Matcher r = REFRESH.matcher(body);
+            String refresh = r.find() ? r.group(1) : s.refreshToken();
+            sessions.put(memberId, new Session(null, refresh, m.group(1)));
+        }
         return maskAccess(ex);
     }
 
@@ -129,10 +136,14 @@ public class DemoAgentPlayground {
         return s.accessToken();
     }
 
-    /** 응답 본문의 접근 토큰도 앞부분만 보여 줘요 */
+    /** 응답 본문의 접근 토큰·갱신 토큰도 앞부분만 보여 줘요 */
     private static Exchange maskAccess(Exchange ex) {
-        String body = ex.responseBody() == null ? null : ex.responseBody().replaceAll("(\"accessToken\"\\s*:\\s*\"at_[A-Za-z0-9_-]{8})[^\"]*", "$1…");
-        return new Exchange(ex.method(), ex.path(), ex.requestHeaders(), ex.requestBody(), ex.status(), body);
+        String body = ex.responseBody() == null ? null : ex.responseBody()
+                .replaceAll("(\"accessToken\"\\s*:\\s*\"at_[A-Za-z0-9_-]{8})[^\"]*", "$1…")
+                .replaceAll("(\"refreshToken\"\\s*:\\s*\"rt_[A-Za-z0-9_-]{4})[^\"]*", "$1…");
+        // 요청 본문의 1회용 연결 코드도 앞부분만 (이미 쓴 코드라도 원문은 안 보여 줘요)
+        String req = ex.requestBody() == null ? null : ex.requestBody().replaceAll("(ac_[A-Za-z0-9_-]{4})[A-Za-z0-9_-]*", "$1…");
+        return new Exchange(ex.method(), ex.path(), ex.requestHeaders(), req, ex.status(), body);
     }
 
     /** 꺼져 있으면 404. 처음 쓸 때 데모 에이전트를 준비해요(등록·승인·키) */

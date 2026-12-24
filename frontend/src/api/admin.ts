@@ -68,9 +68,9 @@ export async function getJson<T>(url: string): Promise<T> {
 
 export const adminLogin = (email: string, password: string, otp: string) =>
   postJson<{ stage: 'DONE' | 'SETUP' }>('/api/admin/login', { email, password, otp })
-/** 로그인 방식: OTP(앱) 또는 CODE(데모: 화면에 보이는 인증번호) */
-export type LoginOptions = { mode: 'OTP' | 'CODE'; demoEmail: string | null }
-export type CodeIssued = { needed: boolean; demoCode: string | null; expiresInSeconds: number }
+/** 로그인 방식: OTP(앱) 또는 CODE(데모: 관리자 이메일 → 데모 메일함으로 온 인증번호). 관리자 이메일은 알려 주지 않아요 (2026-12-24 보안 점검) */
+export type LoginOptions = { mode: 'OTP' | 'CODE' }
+export type CodeIssued = { needed: boolean; expiresInSeconds: number }
 let loginOptions: Promise<LoginOptions> | null = null
 export const fetchLoginOptions = () => {
   loginOptions ??= getJson<LoginOptions>('/api/admin/login-options').catch((e) => { loginOptions = null; throw e })

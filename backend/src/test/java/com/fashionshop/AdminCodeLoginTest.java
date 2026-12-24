@@ -33,6 +33,7 @@ class AdminCodeLoginTest extends IntegrationTest {
     @Autowired AdminSessionService sessions;
     @Autowired com.fashionshop.demo.DemoProductSeeder productSeeder;
     @Autowired org.springframework.jdbc.core.simple.JdbcClient jdbcClient;
+    @Autowired CapturingMailer mail;
     @org.springframework.beans.factory.annotation.Value("${shop.demo.admin-password}") String demoPassword;
 
     private long superAdmin() {
@@ -53,25 +54,31 @@ class AdminCodeLoginTest extends IntegrationTest {
         return "{\"email\":\"" + email + "\",\"password\":\"" + pw + "\"" + (otp == null ? "" : ",\"otp\":\"" + otp + "\"") + "}";
     }
 
-    private static String code(String body) {
-        return body.replaceAll(".*\"demoCode\":\"(\\d{6})\".*", "$1");
+    private static int fails(JdbcTemplate jdbc, String email) {
+        return jdbc.queryForObject("SELECT fail_count FROM admin WHERE login_email = ?", Integer.class, email);
     }
 
     @Test
     void 아이디_비밀번호_인증번호로_로그인하고_번호는_한번만_쓴다() throws Exception {
         TestBrowser b = new TestBrowser(port);
-        assertThat(b.get("/api/admin/login-options").body()).contains("\"mode\":\"CODE\"").contains("admin1@example.com");
+        // 로그인 방식만 알려 주고 관리자 이메일은 알려 주지 않아요 (보안 점검 V2)
+        assertThat(b.get("/api/admin/login-options").body()).contains("\"mode\":\"CODE\"").doesNotContain("@");
         String email = newStaff();
 
-        // 비밀번호가 틀리면 번호를 주지 않고 실패 1번
+        // 비밀번호가 틀리면 번호를 주지 않고 실패 1번 (횟수는 화면에 보여 주지 않아요, 보안 점검 V3)
         var bad = b.post("/api/admin/login/code", json(email, "wrong-password-1", null));
-        assertThat(bad.body()).contains("인증번호가 틀렸어요 (1/5)");
+        assertThat(bad.body()).contains("인증번호가 틀렸어요").doesNotContain("(1/5)");
+        assertThat(fails(jdbc, email)).isEqualTo(1);
+        assertThat(mail.last(email)).isNull();
 
-        // 맞으면 6자리 (데모라 화면에 보여 줘요). 틀린 번호는 실패 2번
-        String c1 = code(b.post("/api/admin/login/code", json(email, PW, null)).body());
+        // 맞으면 6자리가 관리자 이메일로만 가요 (응답에는 없어요, 보안 점검 V1). 틀린 번호는 실패 2번
+        var issued = b.post("/api/admin/login/code", json(email, PW, null));
+        assertThat(issued.body()).contains("\"needed\":true").doesNotContain("demoCode").doesNotContainPattern("\\d{6}");
+        String c1 = mail.last(email);
         assertThat(c1).matches("\\d{6}");
         String wrong = c1.equals("000000") ? "111111" : "000000";
-        assertThat(b.post("/api/admin/login", json(email, PW, wrong)).body()).contains("(2/5)");
+        assertThat(b.post("/api/admin/login", json(email, PW, wrong)).body()).contains("인증번호가 틀렸어요").doesNotContain("(2/5)");
+        assertThat(fails(jdbc, email)).isEqualTo(2);
         // 맞는 번호 → 로그인, 실패 횟수 0
         var ok = b.post("/api/admin/login", json(email, PW, c1));
         assertThat(ok.statusCode()).as(ok.body()).isEqualTo(200);
@@ -87,7 +94,8 @@ class AdminCodeLoginTest extends IntegrationTest {
         long id = jdbc.queryForObject("SELECT admin_id FROM admin WHERE login_email = ?", Long.class, email);
         long sessionId = jdbc.queryForObject("SELECT MAX(admin_session_id) FROM admin_session WHERE admin_id = ?", Long.class, id);
         ActiveAdmin me = new ActiveAdmin(id, sessionId, "CS", false, false, true, false);
-        String r1 = sessions.requestReverifyCode(me).demoCode();
+        sessions.requestReverifyCode(me);
+        String r1 = mail.last(email);
         sessions.reverify(me, r1);
         assertThatThrownBy(() -> sessions.reverify(me, r1)).hasMessageContaining("인증번호가 맞지 않아요");
     }

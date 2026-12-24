@@ -26,7 +26,12 @@ public class CustomerSessionService {
     public static final int REMEMBER_DAYS = 30;
     public static final int SESSION_HOURS = 12;
     public static final int LOGIN_FAIL_LIMIT = 10;
-    private static final String WRONG = "아이디 또는 비밀번호가 틀렸어요";
+    /**
+     * 실패하면 언제나 이 한 가지 말이에요: 아이디 없음·비밀번호 틀림·잠김을 구별하지 않아요.
+     * 2026-12-24 보안 점검 V3: 횟수(1/10)나 "잠겼어요"를 따로 보여 주면 있는 아이디를 골라낼 수 있고,
+     * 잠긴 뒤에도 비밀번호가 맞는지 알려 주면 잠금이 소용없어요. 잠금은 비밀번호 재설정으로 풀려요
+     */
+    static final String WRONG = "아이디 또는 비밀번호가 틀렸어요. " + LOGIN_FAIL_LIMIT + "번 틀리면 잠기고, 잠기면 비밀번호 재설정으로 풀 수 있어요";
 
     /** 로그인 결과: 쿠키에 넣을 토큰 원문과 쿠키 유지 시간(초, 상태 유지가 아니면 null = 브라우저를 닫으면 사라짐) */
     public record LoginResult(long memberId, String token, Long cookieMaxAgeSeconds) {
@@ -55,7 +60,7 @@ public class CustomerSessionService {
 
     /**
      * 자체 아이디 로그인. 틀리면 실패 횟수를 남겨야 해서 BusinessRuleException에도 롤백하지 않아요.
-     * 안내 문구: 아이디 없음·비밀번호 틀림은 같은 말, 잠김·정지는 비밀번호가 맞았을 때만 따로 알려요.
+     * 안내 문구: 아이디 없음·비밀번호 틀림·잠김은 모두 같은 말(WRONG). 정지는 비밀번호가 맞았을 때만 따로 알려요.
      */
     @Transactional(noRollbackFor = BusinessRuleException.class)
     public LoginResult login(String loginId, String password, boolean remember, String ipMasked) {
@@ -74,7 +79,7 @@ public class CustomerSessionService {
         long memberId = ((Number) r.get("member_id")).longValue();
         boolean ok = password != null && passwordEncoder.matches(password, (String) r.get("password_hash"));
         if ("LOGIN_METHOD_STATUS.LOCKED".equals(r.get("status"))) {
-            throw new BusinessRuleException("[C-27] 비밀번호를 " + LOGIN_FAIL_LIMIT + "번 틀려서 로그인이 잠겼어요. 고객센터로 문의해 주세요");
+            throw new BusinessRuleException(WRONG);   // [C-27] 잠김: 비밀번호가 맞아도 같은 말 (맞는지 알려 주면 잠근 뒤에도 계속 맞혀 볼 수 있어요)
         }
         if (!ok) {
             int fails = ((Number) r.get("fail_count")).intValue() + 1;
@@ -82,9 +87,7 @@ public class CustomerSessionService {
             jdbc.sql("""
                     UPDATE login_method SET fail_count = ?, status = IF(?, 'LOGIN_METHOD_STATUS.LOCKED', status), updated_by = 'SYSTEM'
                      WHERE login_method_id = ?""").params(Math.min(fails, LOGIN_FAIL_LIMIT), lock, methodId).update();
-            throw new BusinessRuleException(lock
-                    ? "[C-27] 비밀번호를 " + LOGIN_FAIL_LIMIT + "번 틀려서 로그인이 잠겼어요. 고객센터로 문의해 주세요"
-                    : WRONG + " (" + fails + "/" + LOGIN_FAIL_LIMIT + ")");
+            throw new BusinessRuleException(WRONG);
         }
         String memberStatus = (String) r.get("member_status");
         if ("MEMBER_STATUS.SUSPENDED".equals(memberStatus)) {

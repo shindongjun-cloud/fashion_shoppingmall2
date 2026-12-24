@@ -15,6 +15,7 @@ class MyAccountTest extends AdminOrderTestBase {
     @org.springframework.beans.factory.annotation.Autowired com.fashionshop.customer.PhoneVerificationService phones;
 
     @Autowired MyAccountService my;
+    @Autowired CapturingMailer mail;
 
     String loginId(long memberId) {
         return jdbc.queryForObject("SELECT login_id FROM login_method WHERE member_id = ? AND login_id IS NOT NULL", String.class, memberId);
@@ -56,9 +57,9 @@ class MyAccountTest extends AdminOrderTestBase {
 
         String newEmail = "chg" + System.nanoTime() % 1000000 + "@example.com";
         var sent = my.requestEmailChange(m.id(), newEmail);
-        assertThatThrownBy(() -> my.confirmEmailChange(m.id(), sent.verificationId(), newEmail, "000000".equals(sent.demoCode()) ? "111111" : "000000"))
+        assertThatThrownBy(() -> my.confirmEmailChange(m.id(), sent.verificationId(), newEmail, "000000".equals(sent.code()) ? "111111" : "000000"))
                 .hasMessageContaining("코드");
-        my.confirmEmailChange(m.id(), sent.verificationId(), newEmail, sent.demoCode());
+        my.confirmEmailChange(m.id(), sent.verificationId(), newEmail, sent.code());
         assertThat(m.b().get("/api/me").body()).contains(newEmail.substring(newEmail.indexOf('@')));
 
         assertThat(m.b().post("/api/me/marketing", "{\"agree\":true}").statusCode()).isEqualTo(200);
@@ -81,17 +82,40 @@ class MyAccountTest extends AdminOrderTestBase {
         String email = id + "@example.com";
         TestBrowser anon = new TestBrowser(port);
 
+        // 아이디 찾기: 맞든 틀리든 응답은 똑같고, 가린 아이디는 메일로만 가요 (보안 점검 V3)
+        mail.clear(email);
         String found = anon.post("/api/auth/find-id", "{\"name\":\"홍길동\",\"email\":\"" + email + "\"}").body();
-        assertThat(found).contains("\"found\":true").contains(id.substring(0, 2)).doesNotContain("\"" + id + "\"");
-        assertThat(anon.post("/api/auth/find-id", "{\"name\":\"다른이름\",\"email\":\"" + email + "\"}").body()).contains("\"found\":false");
+        String notFound = anon.post("/api/auth/find-id", "{\"name\":\"다른이름\",\"email\":\"" + email + "\"}").body();
+        assertThat(found).isEqualTo(notFound).doesNotContain(id.substring(0, 2) + "*");
+        assertThat(mail.last(email)).startsWith(id.substring(0, 2)).contains("*").isNotEqualTo(id);
 
         jdbc.update("UPDATE login_method SET fail_count = 10, status = 'LOGIN_METHOD_STATUS.LOCKED' WHERE member_id = ? AND login_id IS NOT NULL", m.id());
-        assertThat(my.requestPasswordReset(id, "other@example.com")).isEmpty();
-        var sent = my.requestPasswordReset(id, email).orElseThrow();
-        my.resetPassword(sent.verificationId(), email, sent.demoCode(), "resetPass777");
+        // 코드 요청: 회원이든 아니든 응답이 똑같고 코드·인증ID가 없어요 (보안 점검 V1·V3)
+        String other = anon.post("/api/auth/password-reset/code", "{\"loginId\":\"" + id + "\",\"email\":\"other@example.com\"}").body();
+        String real = anon.post("/api/auth/password-reset/code", "{\"loginId\":\"" + id + "\",\"email\":\"" + email + "\"}").body();
+        assertThat(real).isEqualTo(other).doesNotContain("verificationId").doesNotContain("demoCode");
+        String code = mail.last(email);
+        assertThat(code).matches("\\d{6}");
+        // 1분 안에 다시 눌러도 같은 응답 (새 코드는 안 보내요)
+        assertThat(anon.post("/api/auth/password-reset/code", "{\"loginId\":\"" + id + "\",\"email\":\"" + email + "\"}").body()).isEqualTo(other);
+        assertThat(mail.last(email)).isEqualTo(code);
+
+        // 틀린 코드·남의 이메일·없는 아이디는 모두 같은 말
+        String wrongCode = "000000".equals(code) ? "111111" : "000000";
+        String bad1 = anon.post("/api/auth/password-reset", reset(id, email, wrongCode)).body();
+        String bad2 = anon.post("/api/auth/password-reset", reset(id, "other@example.com", code)).body();
+        String bad3 = anon.post("/api/auth/password-reset", reset("nobody" + id, email, code)).body();
+        assertThat(bad1).contains("맞지 않는 것이 있거나").isEqualTo(bad2).isEqualTo(bad3);
+
+        var ok = anon.post("/api/auth/password-reset", reset(id, email, code));
+        assertThat(ok.statusCode()).as(ok.body()).isEqualTo(200);
         assertThat(m.b().get("/api/me").statusCode()).isEqualTo(401);   // 모든 기기 로그아웃
         assertThat(anon.post("/api/auth/login", "{\"loginId\":\"" + id + "\",\"password\":\"resetPass777\",\"remember\":false}").statusCode()).isEqualTo(200);
-        assertThatThrownBy(() -> my.resetPassword(sent.verificationId(), email, sent.demoCode(), "again12345")).isNotNull();   // 한 번만
+        assertThat(anon.post("/api/auth/password-reset", reset(id, email, code).replace("resetPass777", "again12345")).statusCode()).isEqualTo(400);   // 한 번만
+    }
+
+    private static String reset(String loginId, String email, String code) {
+        return "{\"loginId\":\"" + loginId + "\",\"email\":\"" + email + "\",\"code\":\"" + code + "\",\"password\":\"resetPass777\"}";
     }
 
     @Test

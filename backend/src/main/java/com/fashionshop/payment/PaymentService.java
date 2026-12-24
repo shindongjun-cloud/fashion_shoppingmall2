@@ -276,6 +276,18 @@ public class PaymentService {
             }
             return outcomeOf(paymentId);
         }
+        // 토스가 승인한 금액·주문번호가 우리 결제와 같은지 한 번 더 봐요 (2026-12-24 보안 점검 2차 권고, 심층 방어).
+        // 다르면 돈 사실만 남기고 바로 전액 취소해요(주문은 완료하지 않아요)
+        var mine = jdbc.sql("SELECT request_amount, pg_order_no FROM payment WHERE payment_id = ?").param(paymentId).query().singleRow();
+        long expected = ((Number) mine.get("request_amount")).longValue();
+        boolean amountOk = body.hasNonNull("totalAmount") && body.get("totalAmount").asLong() == expected;
+        boolean orderOk = !body.hasNonNull("orderId") || mine.get("pg_order_no").equals(text(body, "orderId"));
+        if (!amountOk || !orderOk) {
+            log.error("토스 승인 내용이 우리 결제와 달라요 → 보상 취소 (payment {}, 금액 일치 {}, 주문번호 일치 {})", paymentId, amountOk, orderOk);
+            tx.executeWithoutResult(s -> markDone(paymentId, body, actor));
+            compensate(paymentId, "결제사 승인 금액·주문번호가 주문과 달라 자동 취소");
+            return outcomeOf(paymentId);
+        }
         try {
             tx.executeWithoutResult(s -> {
                 markDone(paymentId, body, actor);
@@ -413,12 +425,14 @@ public class PaymentService {
     private void compensate(long paymentId, String reason) {
         var c = tx.execute(s -> {
             String key = "cancel-" + paymentId + "-comp";
+            // 금액을 먼저 읽고 넣어요. INSERT … SELECT FROM payment로 한 번에 하면 payment_cancel 트리거가 payment를 고쳐서
+            // MySQL 1442 오류가 나요(2026-12-24 보안 점검 2차 테스트에서 발견한 기존 버그)
+            long amount = jdbc.sql("SELECT cancelable_amount FROM payment WHERE payment_id = ? FOR UPDATE").param(paymentId).query(Long.class).single();
             jdbc.sql("""
                     INSERT INTO payment_cancel (payment_id, cancel_seq, cancel_idempotency_key, refund_method_type, cancel_amount, cancel_reason_type,
                            cancel_reason, requested_by_type, created_by, updated_by)
-                    SELECT payment_id, 0, ?, 'REFUND_METHOD_TYPE.PG_CANCEL', cancelable_amount, 'CANCEL_REASON_TYPE.COMPENSATION', ?,
-                           'PAYMENT_ACTOR_TYPE.SYSTEM', 'SYSTEM:PAYMENT', 'SYSTEM:PAYMENT'
-                      FROM payment WHERE payment_id = ?""").params(key, reason, paymentId).update();
+                    VALUES (?, 0, ?, 'REFUND_METHOD_TYPE.PG_CANCEL', ?, 'CANCEL_REASON_TYPE.COMPENSATION', ?,
+                           'PAYMENT_ACTOR_TYPE.SYSTEM', 'SYSTEM:PAYMENT', 'SYSTEM:PAYMENT')""").params(paymentId, key, amount, reason).update();
             return jdbc.sql("SELECT p.pg_payment_key, c.cancel_seq, c.cancel_amount FROM payment_cancel c JOIN payment p USING (payment_id) WHERE c.cancel_idempotency_key = ?")
                     .param(key).query((rs, i) -> new Object[] { rs.getString(1), rs.getInt(2), rs.getLong(3), key }).single();
         });

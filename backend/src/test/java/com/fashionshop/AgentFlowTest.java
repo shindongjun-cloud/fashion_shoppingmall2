@@ -62,18 +62,28 @@ class AgentFlowTest extends AdminOrderTestBase {
         String found = call("GET", "/api/agent/products?q=" + java.net.URLEncoder.encode("시험", "UTF-8"), key.apiKey(), null, null).body();
         assertThat(found).contains("\"items\"");
 
-        // 회원 연결: 화면 정보 → 동의 → 돌아갈 주소에 갱신 토큰
+        // 회원 연결: 화면 정보(로그인 필요, 동의 표) → 동의 → 돌아갈 주소에는 1회용 연결 코드만 (보안 점검 2차 A1·A2)
         Member m = member();
+        assertThat(new TestBrowser(port).get("/api/agent-connect/" + code).statusCode()).isEqualTo(401);
         String info = m.b().get("/api/agent-connect/" + code + "?level=EDIT_CART&redirect_uri=https://helper.example.com/callback").body();
-        assertThat(info).contains("쇼핑도우미").contains("주문·결제는 할 수 없어요");
+        assertThat(info).contains("쇼핑도우미").contains("주문·결제는 할 수 없어요").contains("\"consentTicket\":\"ct_");
         assertThat(m.b().get("/api/agent-connect/" + code + "?redirect_uri=https://evil.example.com/cb").body()).contains("등록된 돌아갈 주소와 달라요");
-        var con = m.b().post("/api/agent-connect/" + code, "{\"level\":\"EDIT_CART\",\"days\":90,\"dailyLimit\":3,\"state\":\"s1\"}");
+        var con = m.b().post("/api/agent-connect/" + code, "{\"consentTicket\":\"" + field(info, "consentTicket") + "\",\"days\":90,\"dailyLimit\":3,\"state\":\"s1\"}");
         assertThat(con.statusCode()).as(con.body()).isEqualTo(200);
         String redirect = field(con.body(), "redirectTo");
-        assertThat(redirect).startsWith("https://helper.example.com/callback?refresh_token=rt_").endsWith("&state=s1");
-        String refresh = redirect.replaceAll(".*refresh_token=([^&]+).*", "$1");
+        assertThat(redirect).startsWith("https://helper.example.com/callback?code=ac_").endsWith("&state=s1").doesNotContain("refresh_token").doesNotContain("rt_");
+        String connectCode = redirect.replaceAll(".*[?&]code=([^&]+).*", "$1");
         assertThat(jdbc.queryForObject("SELECT change_type FROM member_agent_grant_history h JOIN member_agent_grant g USING (agent_grant_id) WHERE g.member_id = ?",
                 String.class, m.id())).isEqualTo("AGENT_GRANT_CHANGE_TYPE.CONSENT");   // T24 이력
+
+        // 연결 코드 → (API 키로만) 갱신 토큰 + 접근 토큰. 키 없이·다른 에이전트 키로는 안 되고, 한 번만 돼요
+        assertThat(call("POST", "/api/agent/token", null, null, "{\"code\":\"" + connectCode + "\"}").statusCode()).isEqualTo(401);
+        var exchanged = call("POST", "/api/agent/token", key.apiKey(), null, "{\"code\":\"" + connectCode + "\"}");
+        assertThat(exchanged.statusCode()).as(exchanged.body()).isEqualTo(200);
+        String refresh = field(exchanged.body(), "refreshToken");
+        assertThat(refresh).startsWith("rt_");
+        assertThat(field(exchanged.body(), "accessToken")).startsWith("at_");
+        assertThat(call("POST", "/api/agent/token", key.apiKey(), null, "{\"code\":\"" + connectCode + "\"}").statusCode()).isEqualTo(401);   // 두 번째는 무효
 
         // 갱신 토큰 → 접근 토큰
         String at = field(call("POST", "/api/agent/token", key.apiKey(), null, "{\"refreshToken\":\"" + refresh + "\"}").body(), "accessToken");
@@ -130,7 +140,11 @@ class AgentFlowTest extends AdminOrderTestBase {
                 Long.class, clientId, sku, grant)).isEqualTo(5);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ? AND is_rejected", Long.class, clientId)).isEqualTo(3);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'CART_REMOVE'", Long.class, clientId)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT agent_grant_id FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'TOKEN'", Long.class, clientId)).isEqualTo(grant);
+        // 토큰 요청 3번: 코드 교환(성공) · 같은 코드 다시(거절) · 갱신 토큰으로(성공). 성공한 2번은 모두 이 위임으로 묶여요
+        assertThat(jdbc.queryForList("SELECT agent_grant_id FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'TOKEN' AND status_code = 200 ORDER BY 1",
+                Long.class, clientId)).containsExactly(grant, grant);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'TOKEN' AND status_code = 401", Long.class, clientId))
+                .isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ? AND action_type = 'PRODUCT' AND product_code = ? AND agent_grant_id = ?",
                 Long.class, clientId, pcode, grant)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT status_code FROM agent_request_log WHERE agent_client_id = ? AND product_code = 'NO-SUCH-CODE'", Integer.class, clientId)).isEqualTo(404);
@@ -144,7 +158,7 @@ class AgentFlowTest extends AdminOrderTestBase {
         long rows = jdbc.queryForObject("SELECT COUNT(*) FROM agent_request_log WHERE agent_client_id = ?", Long.class, clientId);
         assertThat(act.summary().requests()).isEqualTo(rows);
         assertThat(act.summary().rejected()).isEqualTo(3);
-        assertThat(act.summary().failures()).isEqualTo(2);   // 장바구니 401, 없는 상품 404
+        assertThat(act.summary().failures()).isEqualTo(3);   // 장바구니 401, 없는 상품 404, 같은 연결 코드 다시 쓰기 401
         assertThat(act.summary().addVisits()).isPositive();
         // 2번 봤고, 담기 전에 본 1번만 "본 뒤 담김" (담은 뒤에 본 건 안 세요)
         assertThat(act.products()).anyMatch(p -> p.productCode().equals(pcode) && p.views() == 2 && p.addedAfter() == 1);
@@ -212,9 +226,10 @@ class AgentFlowTest extends AdminOrderTestBase {
         // 장바구니 보기 단계 에이전트는 담기 단계로 연결할 수 없어요
         Member m = member();
         assertThat(m.b().get("/api/agent-connect/" + code + "?level=EDIT_CART").body()).contains("허용되지 않았어요");
-        var con = m.b().post("/api/agent-connect/" + code, "{\"level\":\"VIEW_CART\"}");
-        String refresh = field(con.body(), "redirectTo").replaceAll(".*refresh_token=([^&]+).*", "$1");
-        String at = field(call("POST", "/api/agent/token", k2.apiKey(), null, "{\"refreshToken\":\"" + refresh + "\"}").body(), "accessToken");
+        String info = m.b().get("/api/agent-connect/" + code + "?level=VIEW_CART").body();
+        var con = m.b().post("/api/agent-connect/" + code, "{\"consentTicket\":\"" + field(info, "consentTicket") + "\"}");
+        String connectCode = field(con.body(), "redirectTo").replaceAll(".*[?&]code=([^&]+).*", "$1");
+        String at = field(call("POST", "/api/agent/token", k2.apiKey(), null, "{\"code\":\"" + connectCode + "\"}").body(), "accessToken");
         assertThat(call("GET", "/api/agent/cart", k2.apiKey(), at, null).statusCode()).isEqualTo(200);
         assertThat(call("POST", "/api/agent/cart/items", k2.apiKey(), at, "{\"skuCode\":\"" + sku + "\",\"quantity\":1}").statusCode()).isEqualTo(403);
 
@@ -240,5 +255,28 @@ class AgentFlowTest extends AdminOrderTestBase {
         agents.changeStatus(superA, code, "TERMINATE", "계약 종료");
         assertThat(jdbc.queryForObject("SELECT revoke_type FROM member_agent_grant WHERE member_id = ?", String.class, m.id()))
                 .isEqualTo("AGENT_REVOKE_TYPE.AGENT_TERMINATED");
+    }
+
+    @Test
+    void 동의_화면에서_본_단계만_발급되고_동의_표는_그_회원이_한_번만_쓴다() throws Exception {
+        String code = register("EDIT_CART");
+        Member m = member();
+        Member other = member();
+        // 화면은 "장바구니 보기"였는데 본문에 EDIT_CART를 넣으면 거절 (보안 점검 2차 A2)
+        String info = m.b().get("/api/agent-connect/" + code + "?level=VIEW_CART").body();
+        String ticket = field(info, "consentTicket");
+        assertThat(m.b().post("/api/agent-connect/" + code, "{\"consentTicket\":\"" + ticket + "\",\"level\":\"EDIT_CART\"}").body()).contains("동의 화면에서 본 단계와 달라요");
+        // 동의 표 없이, 남의 동의 표로는 안 돼요
+        String info2 = m.b().get("/api/agent-connect/" + code + "?level=VIEW_CART").body();
+        assertThat(m.b().post("/api/agent-connect/" + code, "{\"level\":\"VIEW_CART\"}").body()).contains("동의 화면이 오래됐어요");
+        assertThat(other.b().post("/api/agent-connect/" + code, "{\"consentTicket\":\"" + field(info2, "consentTicket") + "\"}").body()).contains("동의 화면이 오래됐어요");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM member_agent_grant WHERE member_id IN (?, ?)", Long.class, m.id(), other.id())).isZero();
+        // 화면에서 본 대로(본문 단계 없이) 보내면 보기 단계로만 발급
+        String info3 = m.b().get("/api/agent-connect/" + code + "?level=VIEW_CART").body();
+        var ok = m.b().post("/api/agent-connect/" + code, "{\"consentTicket\":\"" + field(info3, "consentTicket") + "\"}");
+        assertThat(ok.statusCode()).as(ok.body()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT grant_level_type FROM member_agent_grant WHERE member_id = ?", String.class, m.id())).isEqualTo("AGENT_LEVEL.VIEW_CART");
+        // 같은 동의 표는 다시 못 써요
+        assertThat(m.b().post("/api/agent-connect/" + code, "{\"consentTicket\":\"" + field(info3, "consentTicket") + "\"}").body()).contains("동의 화면이 오래됐어요");
     }
 }

@@ -92,6 +92,17 @@ Claude는 `CLAUDE.md`(자동으로 읽힘) → 이 파일 순서로 읽어요.
 
 ## 다음 할 일 (순서대로)
 
+- **보안 3개 + CSP(2026-12-24, 사용자 요청, 커밋 전이면 아직 원격에 없음)**: 증거표 `docs/security-tests.md`(20개 항목 → 테스트 이름, ✅ 18·🔶 2·❌ 0)
+  - ① 요청 속도 제한 `common/security/RateLimitFilter`: IP마다 로그인 1분 10번·1시간 50번, 인증번호 1분 5번, 가입·재설정 1분 10번, 주문 1분 30번, 모든 API 1분 600번 → 429 + Retry-After. 실제 IP는 기존 RemoteIpValve(믿는 프록시만). 서버 메모리라 재시작하면 비워져요. 끄기 `SHOP_RATE_LIMIT_ENABLED=false`
+  - ② 보안 시나리오 테스트 `SecurityScenarioTest`(IDOR 쓰기, 쿠폰·적립금 동시 사용, 금액 변조, SQL 인젝션, CSRF, 관리자 영역) + `RateLimitTest`·`RateLimitSpoofTest`. 테스트 DB 연결이 1개라 "동시"는 DB 안에서 차례로 처리돼요 → 쿠폰은 트리거 T19·UNIQUE까지 확인
+  - ③ 라이브러리 검사: npm 0건, 백엔드 OSV 1건(Tomcat 11.0.27 RewriteValve, 우리는 안 씀) → `build.gradle`에서 Tomcat 11.0.30으로 올림. **스프링 부트를 올리면 그 줄 지우기**
+  - ④ CSP: `frontend/vite.config.ts`, 빌드한 화면에만(개발 서버 5173에는 없음). 배포 때 웹 서버 헤더 + `frame-ancestors 'none'`. 결제하기 → 토스 결제창은 아직 CSP 켜고 안 눌러 봤어요(데모 DB에 주문이 생겨서)
+  - 남은 🔶: 환불 요청·승인 분리(설계 결정 필요), 업로드 악성코드 검사(배포 때)
+  - ⑤ **외부 블랙박스 점검 1차(다른 Claude 창) 뒤 조치**: 인증 코드가 응답(`demoCode`)에 나와 계정 탈취 가능(심각) → `show-code-on-screen` 없앰, 코드·관리자 인증번호는 Mailpit 메일함으로만. 관리자 이메일 노출 제거. 로그인·관리자·비회원 조회·아이디 찾기·재설정·이메일 변경에서 "있는 계정인지" 알아내는 통로를 모두 같은 말로. 자세히 `docs/security-tests.md` 5절. **2차 점검은 다른 창에 맡길 예정**(사용자)
+  - ⑥ **외부 점검 2차 뒤 조치**(2026-12-24): 에이전트 연결은 주소에 1회용 연결 코드만(갱신 토큰은 API 키로 교환), 위임 단계는 동의 화면의 동의 표 기준(연결 화면 로그인 필수), demo 백엔드는 127.0.0.1에만 열림(다른 기기에서 보여 주려면 `application-demo.yml`의 `server.address` 줄을 빼요), Mailpit 설정으로 바깥 주소 배포 시 서버가 안 켜짐, 로그 발송기는 코드를 로그에 안 찍음(`shop.mail.log-codes`), 토스 승인 금액 재확인. 자세히 `docs/security-tests.md` 6절. **3차 점검 예정**(사용자)
+  - ⑦ **관리자 잠금 자동 해제**(2026-12-24 사용자 결정): 잠긴 지 30분 뒤 자동 해제, 24시간 안 3번째 잠금부터 최고 관리자만, 잠기면 본인·최고 관리자에게 메일(`AdminLockJobs` 1분). 정지·퇴사 계정은 잠금으로 안 바뀜. 설계 10-admin 개정, `docs/security-tests.md` 7절. 기존 버그 수정: 결제 보상 취소 SQL이 MySQL 1442로 늘 실패하던 것. 점검자 계정(attacker01)과 그 주문·배송지·쿠폰·에이전트 연결·장바구니는 DB에서 지움(백업 `projects/db-backups/shop-before-attacker-cleanup-20261224-164028.sql`)
+  - 점검 때 생긴 흔적: admin1 잠금은 풀었음(2026-12-24, 백업 `db-backups/admin-before-unlock-*.sql`). 점검자가 만든 고객 계정 1개·배송지 2개·결제 대기 주문 2개는 그대로(지울지 사용자에게 물음)
+
 - **[12-28(월) 발표 전] AI 에이전트 체험을 수동 → 자동으로** (2026-12-20 사용자: "수동인 게 좀 아쉽다", 12-21 중간 점검 뒤에 하기로). 지금 `/agent/demo`는 사람이 단계 버튼을 눌러야 하고 API 호출만 진짜예요. 방법 둘 중 **아직 안 고름**:
   ① 자동 재생 버튼(미리 짠 순서로 연결→토큰→검색→담기→거절→철회, AI 아님, 0원, 바로 가능)
   ② Claude API "말로 시키기"(`demo/agent/AgentTools`의 검색·장바구니 보기·담기·빼기 4개를 Claude 도구로, 시연 1번 약 5~150원, Claude Console 계정·API 크레딧 필요 — claude.ai 구독과 별도). Claude 추천은 ②, 계정 준비가 어려우면 ① 먼저. 사용자 플랜 확인 필요

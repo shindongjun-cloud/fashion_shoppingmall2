@@ -1029,9 +1029,11 @@ public class DemoHistorySeeder {
             try {
                 tx.executeWithoutResult(s -> {
                     clock.travelTo(t);
-                    String redirect = agents.connect(m.id(), key[0], "EDIT_CART", 90, 10, "demo").redirectTo();
-                    String refresh = redirect.replaceAll(".*refresh_token=([^&]+).*", "$1");
+                    // 실제 순서 그대로: 연결 화면(동의 표) → 동의(1회용 연결 코드) → 에이전트가 API 키로 코드를 갱신 토큰으로 교환
+                    String ticket = agents.consentScreen(m.id(), key[0], "EDIT_CART", null).consentTicket();
+                    String redirect = agents.connect(m.id(), key[0], ticket, null, 90, 10, "demo").redirectTo();
                     var caller = agents.caller(key[1], "52.78.10.20");
+                    String refresh = agents.exchangeCode(caller, redirect.replaceAll(".*[?&]code=([^&]+).*", "$1"));
                     String at = (String) agents.token(caller, refresh).get("accessToken");
                     var grant = agents.grant(caller, "Bearer " + at);
                     for (Sku k : pickSkus(t)) {

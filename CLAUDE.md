@@ -30,14 +30,15 @@ cd frontend && npm run dev  # http://localhost:5173
 ```
 
 - **학원 PC**는 8080을 오라클이 써요 → 백엔드에 `--server.port=8081`을 더하고, 프론트는 `BACKEND_PORT=8081 npm run dev`.
-- demo 프로필: 메일은 Mailpit으로(실제 발송 없음), 인증번호 화면 표시, 가짜 택배사(집하 뒤 2분마다 상태 진행).
+- demo 프로필: 메일·문자는 Mailpit으로(실제 발송 없음), 가짜 택배사(집하 뒤 2분마다 상태 진행). **인증번호는 화면에 안 보여요** → 데모 메일함 http://localhost:8025 에서 봐요(2026-12-24 외부 보안 점검 뒤). demo 백엔드는 `127.0.0.1`에만 열려요(같은 와이파이의 다른 기기는 못 붙음, 보안 점검 2차).
 
 ## 테스트
 
 | 대상 | 명령 |
 | --- | --- |
-| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-23 기준 171개 통과) |
+| 백엔드 | `cd backend && ./gradlew test` (Testcontainers, 별도 DB. 2026-12-24 기준 191개 통과. 속도 제한은 테스트에서 꺼져 있고 `RateLimitTest`만 켜요) |
 | 프론트 | `npx tsc -b`, `npm run lint`, `npm run build` |
+| 보안 | 증거표 `docs/security-tests.md`(항목별 테스트 이름). CSP는 빌드한 화면에만 있어서 `npm run build` → `npx vite preview`(4173) → `scripts/qa/csp-check.mjs` |
 
 ## 데모 데이터와 DB
 
@@ -46,11 +47,11 @@ cd frontend && npm run dev  # http://localhost:5173
 - 화면 전수 점검: 데이터·화면을 바꾸면 관리자·고객 화면 전부(약 67개, 통계 탭·상세·발주 포함)를 Playwright(`scripts/qa/full-check.mjs`, 사용법 `scripts/qa/README.md`)로 돌며 API 4xx/5xx·브라우저 오류를 모으고 캡처를 직접 봐요. "끝"이라고 하기 전에 전부 (2026-12-18 사용자 요청).
 - `down -v`는 DB를 지워요 → **먼저 사용자에게 묻고, 백업**(`projects/db-backups/`) 뒤에 해요.
 - 새 마이그레이션은 서버를 켤 때 Flyway가 자동 적용해요. 이미 적용된 마이그레이션 파일은 고치지 않아요.
-- 관리자 로그인(demo): admin1@example.com + `DEMO_ADMIN_PASSWORD` + 화면에 보이는 인증번호. OTP 앱 없음(2026-12-17 사용자 결정). 실제 운영 기본값은 OTP(`shop.admin.login-mode`).
+- 관리자 로그인(demo): admin1@example.com + `DEMO_ADMIN_PASSWORD` + 데모 메일함으로 온 인증번호(로그인 화면은 이메일을 미리 채우지 않아요). OTP 앱 없음(2026-12-17 사용자 결정). 실제 운영 기본값은 OTP(`shop.admin.login-mode`). 화면 점검 스크립트는 메일함 API에서 번호를 꺼내요(`scripts/qa/lib.mjs`).
 
 ## .env
 
-Git에 없어요(USB로 옮김). 값은 절대 출력하지 않고 이름만 확인해요. 백엔드가 쓰는 키: `MYSQL_ROOT_PASSWORD`, `SHOP_DB_OWNER_PASSWORD`, `SHOP_DB_APP_PASSWORD`, `SHOP_ENC_KEY`, `SHOP_HASH_KEY`, `DEMO_ADMIN_PASSWORD`, `DEMO_CUSTOMER_PASSWORD`, `TOSS_SECRET_KEY`·`NEXT_PUBLIC_TOSS_CLIENT_KEY`(토스 **테스트** 키만). 선택: `SHOP_TRUSTED_PROXIES`, `SHOP_PUBLIC_BASE_URL`(배포 주소, sitemap 링크용).
+Git에 없어요(USB로 옮김). 값은 절대 출력하지 않고 이름만 확인해요. 백엔드가 쓰는 키: `MYSQL_ROOT_PASSWORD`, `SHOP_DB_OWNER_PASSWORD`, `SHOP_DB_APP_PASSWORD`, `SHOP_ENC_KEY`, `SHOP_HASH_KEY`, `DEMO_ADMIN_PASSWORD`, `DEMO_CUSTOMER_PASSWORD`, `TOSS_SECRET_KEY`·`NEXT_PUBLIC_TOSS_CLIENT_KEY`(토스 **테스트** 키만). 선택: `SHOP_TRUSTED_PROXIES`, `SHOP_PUBLIC_BASE_URL`(배포 주소, sitemap 링크용), `SHOP_RATE_LIMIT_ENABLED`(기본 true, IP별 요청 속도 제한).
 
 ## 작업 규칙 (사용자가 정한 것, 항상 지킴)
 

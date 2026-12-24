@@ -30,10 +30,29 @@ import com.fashionshop.common.error.BusinessRuleException;
 public class AdminSessionService {
 
     public static final int FAIL_LIMIT = 5;
+    /** 잠금 자동 해제 (2026-12-24 AD-09 개정): 잠긴 지 30분이 지나면 풀려요. 24시간 안에 3번째 잠금부터는 최고 관리자만 풀어요 */
+    public static final int LOCK_MINUTES = 30;
+    public static final int MANUAL_UNLOCK_FROM = 3;
+    /**
+     * 이 잠금(a.locked_at)이 24시간 안 몇 번째 잠금인지. 감사 로그(T25)의 "상태 → 잠금" 기록을 세요(새 칸 없이).
+     * 잠긴 시각 기준이라 시간이 지나도 값이 바뀌지 않아요(하루 지나면 저절로 풀리는 일 없음). 별칭 a = admin
+     */
+    static final String LOCKS_IN_DAY = """
+            (SELECT COUNT(*) FROM audit_log l
+              WHERE l.target_table = 'AUDIT_TARGET_TABLE.ADMIN' AND l.target_key_text = CONCAT('admin_id=', a.admin_id)
+                AND l.action_type = 'AUDIT_ACTION_TYPE.STATUS_CHANGE'
+                AND JSON_UNQUOTE(JSON_EXTRACT(l.after_value_json, '$.status')) = 'ADMIN_STATUS.LOCKED'
+                AND l.created_at > a.locked_at - INTERVAL 1 DAY AND l.created_at <= a.locked_at + INTERVAL 1 SECOND)""";
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AdminSessionService.class);
+    /** 테스트에서만 바꿔요(30분을 기다릴 수 없어서) */
+    int lockMinutes = LOCK_MINUTES;
     public static final int SESSION_HOURS = 8;
     public static final int IDLE_MINUTES = 30;
-    private static final String WRONG = "이메일, 비밀번호 또는 OTP가 틀렸어요";
-    private static final String WRONG_CODE = "아이디, 비밀번호 또는 인증번호가 틀렸어요";
+    // 실패하면 언제나 같은 말: 없는 이메일·틀림·잠김을 구별하지 않아요 (2026-12-24 보안 점검 V3, 횟수도 보여 주지 않아요)
+    static final String WRONG = "이메일, 비밀번호 또는 OTP가 틀렸어요. " + FAIL_LIMIT + "번 틀리면 " + LOCK_MINUTES + "분 동안 잠겨요(하루 "
+            + MANUAL_UNLOCK_FROM + "번 잠기면 최고 관리자가 풀어 줘요)";
+    static final String WRONG_CODE = "아이디, 비밀번호 또는 인증번호가 틀렸어요. " + FAIL_LIMIT + "번 틀리면 " + LOCK_MINUTES + "분 동안 잠겨요(하루 "
+            + MANUAL_UNLOCK_FROM + "번 잠기면 최고 관리자가 풀어 줘요)";
 
     public enum Stage { DONE, SETUP }
 
@@ -68,10 +87,12 @@ public class AdminSessionService {
     private final SecureRandom random = new SecureRandom();
     private final String dummyHash;
     private final AdminLoginCodes codes;
+    private final com.fashionshop.customer.ShopMailer mailer;
 
     public AdminSessionService(JdbcClient jdbc, CryptoService crypto, PasswordEncoder passwordEncoder, DbSession dbSession,
-                               AdminAllowedIps allowedIps, AdminLoginCodes codes) {
+                               AdminAllowedIps allowedIps, AdminLoginCodes codes, com.fashionshop.customer.ShopMailer mailer) {
         this.codes = codes;
+        this.mailer = mailer;
         this.jdbc = jdbc;
         this.crypto = crypto;
         this.passwordEncoder = passwordEncoder;
@@ -91,13 +112,19 @@ public class AdminSessionService {
                 .param(e).query().listOfRows().stream().findFirst();
         if (found.isEmpty()) {
             passwordEncoder.matches(password == null ? "" : password, dummyHash);
-            throw new BusinessRuleException(WRONG);
+            throw new BusinessRuleException(codes.enabled() ? WRONG_CODE : WRONG);
         }
         Map<String, Object> r = found.get();
         long adminId = ((Number) r.get("admin_id")).longValue();
         String status = (String) r.get("status");
-        if ("ADMIN_STATUS.LOCKED".equals(status)) {
-            throw new BusinessRuleException("[AD-09] " + FAIL_LIMIT + "번 틀려서 잠긴 계정이에요. 최고 관리자에게 잠금 해제를 요청해 주세요");
+        int failCount = ((Number) r.get("fail_count")).intValue();
+        if ("ADMIN_STATUS.LOCKED".equals(status) && autoUnlock(adminId) == 1) {   // 30분 지났으면 여기서 바로 풀고 이어서 확인해요
+            status = "ADMIN_STATUS.ACTIVE";
+            failCount = 0;
+        }
+        if ("ADMIN_STATUS.LOCKED".equals(status)) {   // [AD-09] 잠김: 비밀번호를 확인하지 않고 같은 말 (맞는지 알려 주면 잠금이 소용없어요)
+            passwordEncoder.matches(password == null ? "" : password, dummyHash);
+            throw new BusinessRuleException(codes.enabled() ? WRONG_CODE : WRONG);
         }
         boolean pwOk = password != null && r.get("password_hash") != null && passwordEncoder.matches(password, (String) r.get("password_hash"));
         boolean registered = "ADMIN_STATUS.REGISTERED".equals(status);
@@ -109,7 +136,7 @@ public class AdminSessionService {
                 : r.get("otp_secret_encrypted") != null && (pwOk
                 ? Totp.verifyOnce(jdbc, adminId, crypto.decrypt((byte[]) r.get("otp_secret_encrypted")), otp, Instant.now())
                 : Totp.verify(crypto.decrypt((byte[]) r.get("otp_secret_encrypted")), otp, Instant.now())));
-        if (!pwOk || !otpOk) fail(adminId, ((Number) r.get("fail_count")).intValue(), registered);
+        if (!pwOk || !otpOk) fail(adminId, failCount, status);
         if (registered && !truthy(r.get("temp_alive"))) {
             throw new BusinessRuleException("[AD-15] 임시 비밀번호가 만료됐어요(발급 후 24시간). 최고 관리자에게 다시 발급받아 주세요");
         }
@@ -136,21 +163,82 @@ public class AdminSessionService {
         return new LoginResult(adminId, token, registered ? Stage.SETUP : Stage.DONE);
     }
 
-    /** 틀림 1번 기록 → 5번이면 잠금(AD-09). 항상 예외로 끝나요 */
-    private void fail(long adminId, int failCount, boolean registered) {
+    /**
+     * 틀림 1번 기록 → 5번이면 잠금(AD-09). 항상 예외로 끝나요.
+     * 잠그는 것은 "사용" 계정만이에요(정지·퇴사 계정이 잠금이 됐다가 자동 해제로 "사용"이 되면 안 돼서)
+     */
+    private void fail(long adminId, int failCount, String status) {
         int fails = failCount + 1;
-        boolean lock = fails >= FAIL_LIMIT && !registered;
+        boolean lock = fails >= FAIL_LIMIT && "ADMIN_STATUS.ACTIVE".equals(status);
         jdbc.sql("""
                 UPDATE admin SET fail_count = ?, status = IF(?, 'ADMIN_STATUS.LOCKED', status), locked_at = IF(?, NOW(3), locked_at),
                        updated_by = 'SYSTEM' WHERE admin_id = ?""")
                 .params(Math.min(fails, FAIL_LIMIT), lock, lock, adminId).update();
-        throw new BusinessRuleException(lock
-                ? "[AD-09] " + FAIL_LIMIT + "번 틀려서 계정이 잠겼어요. 최고 관리자에게 잠금 해제를 요청해 주세요"
-                : (codes.enabled() ? WRONG_CODE : WRONG) + " (" + Math.min(fails, FAIL_LIMIT) + "/" + FAIL_LIMIT + ")");
+        if (lock) notifyLocked(adminId);
+        throw new BusinessRuleException(codes.enabled() ? WRONG_CODE : WRONG);
     }
 
-    /** 인증번호 받기 결과. needed = false면 임시 비밀번호(첫 설정) 로그인이라 번호 없이 들어가요. demoCode = 데모라 화면에 보여 줄 번호 */
-    public record CodeIssued(boolean needed, String demoCode, int expiresInSeconds) {
+    /**
+     * 잠긴 지 30분 지난 계정을 풀어요(24시간 안 3번째 잠금부터는 제외 = 최고 관리자만). targetId가 null이면 전부(1분 정기 작업).
+     * 감사 로그에는 시스템 계정 + 사유 "자동 잠금 해제"로 남아요. 푼 계정 수를 돌려줘요
+     */
+    @Transactional
+    public int autoUnlock(Long targetId) {
+        List<Long> ids = jdbc.sql("SELECT a.admin_id FROM admin a WHERE a.admin_type = 'ADMIN_TYPE.STAFF' AND a.status = 'ADMIN_STATUS.LOCKED'"
+                        + " AND a.locked_at <= NOW(3) - INTERVAL :m MINUTE AND " + LOCKS_IN_DAY + " < :n"
+                        + (targetId == null ? "" : " AND a.admin_id = :id") + " FOR UPDATE")
+                .param("m", lockMinutes).param("n", MANUAL_UNLOCK_FROM).param("id", targetId == null ? 0L : targetId)
+                .query(Long.class).list();
+        if (ids.isEmpty()) return 0;
+        long system = jdbc.sql("SELECT admin_id FROM admin WHERE system_job_code = 'SYSTEM'").query(Long.class).single();
+        dbSession.set(DbSession.ADMIN_ID, system);
+        dbSession.set(DbSession.AUDIT_REASON, "자동 잠금 해제: 잠긴 지 " + LOCK_MINUTES + "분 지남 (AD-09)");
+        int n = jdbc.sql("""
+                UPDATE admin SET status = 'ADMIN_STATUS.ACTIVE', fail_count = 0, locked_at = NULL, updated_by = 'SYSTEM:JOB'
+                 WHERE admin_id IN (:ids) AND status = 'ADMIN_STATUS.LOCKED'""").param("ids", ids).update();
+        dbSession.set(DbSession.AUDIT_REASON, null);
+        return n;
+    }
+
+    /** 관리자 계정 화면: 자동으로 풀리는 시각 (최고 관리자만 풀 수 있으면 NULL). 별칭 a = admin */
+    public String autoUnlockAtSql() {
+        return "IF(a.status = 'ADMIN_STATUS.LOCKED' AND " + LOCKS_IN_DAY + " < " + MANUAL_UNLOCK_FROM
+                + ", a.locked_at + INTERVAL " + lockMinutes + " MINUTE, NULL)";
+    }
+
+    /**
+     * 잠기면 그 계정과 사용 중인 최고 관리자에게 메일로 알려요(누가 시도하는지 바로 알게). 메일이 실패해도 잠금은 그대로 남겨요
+     */
+    private void notifyLocked(long adminId) {
+        try {
+            var row = jdbc.sql("SELECT a.login_email, a.admin_name, DATE_FORMAT(a.locked_at, '%Y-%m-%d %H:%i') AS at, " + LOCKS_IN_DAY
+                    + " AS locks FROM admin a WHERE a.admin_id = ?").param(adminId).query().singleRow();
+            int locks = ((Number) row.get("locks")).intValue();
+            boolean manual = locks >= MANUAL_UNLOCK_FROM;
+            String email = (String) row.get("login_email");
+            var to = new java.util.LinkedHashSet<String>();
+            to.add(email);
+            to.addAll(jdbc.sql("""
+                    SELECT a.login_email FROM admin a JOIN admin_role r ON r.role_id = a.role_id
+                     WHERE a.admin_type = 'ADMIN_TYPE.STAFF' AND a.status = 'ADMIN_STATUS.ACTIVE' AND r.is_super_admin = 1
+                       AND r.status = 'USE_STATUS.ACTIVE' AND a.login_email IS NOT NULL""").query(String.class).list());
+            String subject = "관리자 계정 잠김: " + row.get("admin_name");
+            String body = row.get("admin_name") + "(" + com.fashionshop.customer.CustomerAccountService.maskEmail(email) + ") 계정이 비밀번호·인증번호를 "
+                    + FAIL_LIMIT + "번 틀려서 " + row.get("at") + "에 잠겼어요. (24시간 안 " + locks + "번째 잠금)\n"
+                    + (manual ? "자동으로 풀리지 않아요. 최고 관리자가 \"관리자 계정\" 화면에서 풀어 줘야 해요.\n"
+                              : LOCK_MINUTES + "분 뒤 자동으로 풀려요. 24시간 안에 " + MANUAL_UNLOCK_FROM + "번째로 잠기면 최고 관리자만 풀 수 있어요.\n")
+                    + "직접 틀린 게 아니라면 누군가 이 계정으로 로그인을 시도하고 있어요. 비밀번호를 바꾸고 접속 기록을 확인해 주세요.";
+            for (String t : to) mailer.sendAdminNotice(t, subject, body);
+        } catch (RuntimeException e) {
+            log.warn("관리자 잠금 알림 메일 실패 (admin {}): {}", adminId, e.getMessage());
+        }
+    }
+
+    /**
+     * 인증번호 받기 결과. needed = false면 임시 비밀번호(첫 설정) 로그인이라 번호 없이 들어가요.
+     * 번호는 응답에 담지 않고 관리자 이메일(데모: Mailpit 메일함)로만 보내요 (2026-12-24 보안 점검: 화면에 보이면 2단계 확인이 아니에요)
+     */
+    public record CodeIssued(boolean needed, int expiresInSeconds) {
     }
 
     /** 데모 로그인 1단계: 이메일·비밀번호가 맞으면 인증번호 발급 (비밀번호가 틀리면 로그인 실패와 똑같이 세요) */
@@ -168,22 +256,31 @@ public class AdminSessionService {
         Map<String, Object> r = found.get();
         long adminId = ((Number) r.get("admin_id")).longValue();
         String status = (String) r.get("status");
-        if ("ADMIN_STATUS.LOCKED".equals(status)) {
-            throw new BusinessRuleException("[AD-09] " + FAIL_LIMIT + "번 틀려서 잠긴 계정이에요. 최고 관리자에게 잠금 해제를 요청해 주세요");
+        int failCount = ((Number) r.get("fail_count")).intValue();
+        if ("ADMIN_STATUS.LOCKED".equals(status) && autoUnlock(adminId) == 1) {
+            status = "ADMIN_STATUS.ACTIVE";
+            failCount = 0;
+        }
+        if ("ADMIN_STATUS.LOCKED".equals(status)) {   // [AD-09] 잠김: 로그인과 같은 말
+            passwordEncoder.matches(password == null ? "" : password, dummyHash);
+            throw new BusinessRuleException(WRONG_CODE);
         }
         boolean registered = "ADMIN_STATUS.REGISTERED".equals(status);
         boolean pwOk = password != null && r.get("password_hash") != null && passwordEncoder.matches(password, (String) r.get("password_hash"));
         dbSession.set(DbSession.ADMIN_ID, adminId);
-        if (!pwOk) fail(adminId, ((Number) r.get("fail_count")).intValue(), registered);
-        if (registered) return new CodeIssued(false, null, 0);
+        if (!pwOk) fail(adminId, failCount, status);
+        if (registered) return new CodeIssued(false, 0);
         if (!"ADMIN_STATUS.ACTIVE".equals(status)) throw new BusinessRuleException("사용할 수 없는 계정이에요 (정지 또는 퇴사)");
-        return new CodeIssued(true, codes.issue(adminId, AdminLoginCodes.Purpose.LOGIN), AdminLoginCodes.VALID_SECONDS);
+        mailer.sendAdminCode(e, "로그인", codes.issue(adminId, AdminLoginCodes.Purpose.LOGIN));
+        return new CodeIssued(true, AdminLoginCodes.VALID_SECONDS);
     }
 
     /** 데모: 개인정보 보기 전 재인증용 인증번호 */
     public CodeIssued requestReverifyCode(ActiveAdmin admin) {
         if (!codes.enabled()) throw new BusinessRuleException("OTP 앱으로 확인하는 서버예요");
-        return new CodeIssued(true, codes.issue(admin.adminId(), AdminLoginCodes.Purpose.REVERIFY), AdminLoginCodes.VALID_SECONDS);
+        String email = jdbc.sql("SELECT login_email FROM admin WHERE admin_id = ?").param(admin.adminId()).query(String.class).single();
+        mailer.sendAdminCode(email, "재인증", codes.issue(admin.adminId(), AdminLoginCodes.Purpose.REVERIFY));
+        return new CodeIssued(true, AdminLoginCodes.VALID_SECONDS);
     }
 
     /** OTP 또는 CODE (화면이 입력 칸 이름을 고르려고) */

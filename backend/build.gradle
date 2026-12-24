@@ -7,6 +7,10 @@ plugins {
 group = 'com.fashionshop'
 version = '0.0.1-SNAPSHOT'
 
+// 라이브러리 취약점 검사(2026-12-24, OSV): 스프링 부트 4.2.0이 고른 Tomcat 11.0.27에 GHSA-hjgg-fgrg-v37h(RewriteValve, 심각)가 있어요.
+// 우리는 RewriteValve를 쓰지 않아 해당되지 않지만, 패치 버전이라 고친 버전으로 올려 둬요. 스프링 부트를 올리면 이 줄은 지워요
+ext['tomcat.version'] = '11.0.30'
+
 java {
 	toolchain {
 		languageVersion = JavaLanguageVersion.of(25)

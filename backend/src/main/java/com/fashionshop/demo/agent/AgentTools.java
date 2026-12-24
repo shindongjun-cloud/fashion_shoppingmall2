@@ -36,6 +36,11 @@ public class AgentTools {
         this.env = env;
     }
 
+    /** 연결 직후: 1회용 연결 코드 → 갱신 토큰 + 접근 토큰 (2026-12-24 보안 점검 2차 A1) */
+    public Exchange exchangeCode(String apiKey, String code) {
+        return call("POST", "/api/agent/token", apiKey, null, "{\"code\":" + json(code) + "}");
+    }
+
     public Exchange token(String apiKey, String refreshToken) {
         return call("POST", "/api/agent/token", apiKey, null, "{\"refreshToken\":" + json(refreshToken) + "}");
     }

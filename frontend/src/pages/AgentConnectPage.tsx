@@ -53,7 +53,7 @@ export default function AgentConnectPage() {
       <div className="row-buttons">
         <button type="button" className="btn-main" disabled={busy} onClick={() => {
           setBusy(true)
-          connectAgent(client, { level: info.level, days, dailyLimit: limit, state })
+          connectAgent(client, { consentTicket: info.consentTicket, level: info.level, days, dailyLimit: limit, state })
             .then((r) => { window.location.href = r.redirectTo }, (e) => { setErr(e instanceof ApiError ? e.problems.join(' / ') : '연결하지 못했어요'); setBusy(false) })
         }}>동의하고 연결</button>
         <button type="button" className="btn-sub" onClick={deny}>거절</button>
